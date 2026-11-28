@@ -29,9 +29,9 @@ function crewPin(desig, label) {
   const esc = String(label || '').replace(/"/g, '&quot;').replace(/</g, '&lt;')
   return L.divIcon({
     className: 'cm-pin-icon',
-    html: `<div class="cm-pin-wrap"><div class="cm-pin-dot" style="background:${color}"></div><div class="cm-pin-label" style="background:${color}">${esc}</div></div>`,
-    iconAnchor: [5, 5],
-    popupAnchor: [0, -12],
+    html: `<div class="cm-pin-wrap"><svg class="cm-map-pin" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="fill:${color}"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" fill="rgba(255,255,255,0.3)"/></svg><div class="cm-pin-label" style="background:${color}">${esc}</div></div>`,
+    iconAnchor: [9, 22],
+    popupAnchor: [0, -24],
   })
 }
 
@@ -105,7 +105,7 @@ export default function CrewMap() {
     setLoading(true)
     let q = supabase
       .from('crew')
-      .select('id, name, stop_name, stop_lat, stop_lng, designation, city_id, city:cities(id, name)')
+      .select('id, name, stop_name, stop_lat, stop_lng, designation, airport_km, city_id, city:cities(id, name)')
       .eq('is_active', true)
       .order('name')
     if (cityId) q = q.eq('city_id', cityId)
@@ -216,7 +216,7 @@ export default function CrewMap() {
             <div className="cm-legend">
               {designations.map((d) => (
                 <span key={d} className="cm-legend-item">
-                  <span className="cm-legend-dot" style={{ background: desigColor(d) }} />
+                  <svg viewBox="0 0 24 24" width="11" height="11" style={{ fill: desigColor(d), flexShrink: 0 }}><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
                   {d}
                 </span>
               ))}
@@ -238,10 +238,15 @@ export default function CrewMap() {
                 onClick={() => selectCrew(c)}
                 title={c.stop_name || c.name}
               >
-                <span className="cm-row-dot" style={{ background: desigColor(c.designation) }} />
+                <span className="cm-row-pin-icon" style={{ color: desigColor(c.designation) }}>
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+                </span>
                 <span className="cm-row-info">
                   <span className="cm-row-name">{c.name}</span>
-                  {c.stop_name && <span className="cm-row-stop">{c.stop_name}</span>}
+                  <span className="cm-row-meta">
+                    {c.stop_name && <span>{c.stop_name}</span>}
+                    {c.airport_km != null && <span className="cm-row-km">{Number(c.airport_km).toFixed(1)} km</span>}
+                  </span>
                 </span>
                 <LocateFixed size={12} className="cm-row-fly" />
               </button>
@@ -252,7 +257,9 @@ export default function CrewMap() {
                 <div className="cm-list-divider">No location saved</div>
                 {noCoords.map((c) => (
                   <div key={c.id} className="cm-row cm-row-noloc">
-                    <span className="cm-row-dot cm-row-dot-grey" />
+                    <span className="cm-row-pin-icon">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+                    </span>
                     <span className="cm-row-info">
                       <span className="cm-row-name">{c.name}</span>
                       {c.designation && <span className="cm-row-stop">{c.designation}</span>}
@@ -306,6 +313,11 @@ export default function CrewMap() {
                       {c.designation && <span className="cm-popup-row cm-popup-desig"
                         style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
                       {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
+                      {c.airport_km != null && (
+                        <span className="cm-popup-row cm-popup-km">
+                          Airport: {Number(c.airport_km).toFixed(2)} km
+                        </span>
+                      )}
                       <span className="cm-popup-coords">
                         {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
                       </span>

@@ -47,11 +47,11 @@
 /* ── left panel ─────────────────────────────────────────────────────────── */
 
 .cm-list {
-  flex: 0 0 230px;
+  flex: 0 0 290px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 10px;
+  padding: 12px 12px;
   border-right: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
@@ -104,9 +104,20 @@
 }
 
 .cm-desig-select {
-  font-size: 12px;
-  padding: 5px 8px;
+  font-size: 12.5px;
+  padding: 6px 8px;
   flex-shrink: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--heading);
+  outline: none;
+  cursor: pointer;
+}
+
+.cm-desig-select:focus {
+  border-color: var(--accent);
 }
 
 /* legend */
@@ -196,18 +207,17 @@
   background: none;
 }
 
-.cm-row-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.cm-row-pin-icon {
   flex-shrink: 0;
-  border: 1.5px solid rgba(255, 255, 255, 0.6);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
 }
 
-.cm-row-dot-grey {
-  background: #bbb !important;
-  border-color: #eee;
+/* grey pin for no-location rows */
+.cm-row-noloc .cm-row-pin-icon {
+  color: #bbb !important;
 }
 
 .cm-row-info {
@@ -227,6 +237,29 @@
   text-overflow: ellipsis;
 }
 
+.cm-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cm-row-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-row-km {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+/* keep old .cm-row-stop for the no-location section */
 .cm-row-stop {
   font-size: 11px;
   color: var(--muted);
@@ -270,22 +303,19 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
 }
 
-.cm-pin-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+.cm-map-pin {
+  width: 18px;
+  height: 22px;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.4));
   flex-shrink: 0;
 }
 
 .cm-pin-label {
   position: absolute;
-  left: 14px;
-  top: -3px;
+  left: 20px;
+  top: 1px;
   white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
@@ -358,6 +388,12 @@
 .cm-popup-city {
   font-size: 11px;
   color: var(--muted);
+}
+
+.cm-popup-km {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
 }
 
 .cm-popup-coords {

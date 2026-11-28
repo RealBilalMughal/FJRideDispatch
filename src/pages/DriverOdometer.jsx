@@ -148,7 +148,7 @@ export default function DriverOdometer() {
   // ── night shift auto-detect ────────────────────────────────────
   useEffect(() => {
     const pkHour = new Date(Date.now() + 5 * 60 * 60 * 1000).getUTCHours()
-    if (pkHour >= 23) setPrevDay(true)
+    if (pkHour >= 23 || pkHour < 1) setPrevDay(true)
   }, [])
   useEffect(() => { setLogDate(prevDay ? addDays(pkToday(), -1) : pkToday()) }, [prevDay])
 

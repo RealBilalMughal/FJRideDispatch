@@ -8,7 +8,6 @@ import 'leaflet/dist/leaflet.css'
 import { Copy, LocateFixed, Search, Truck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
-import { fetchFleetTracker } from '../lib/tracker'
 import { useAuth } from '../context/useAuth'
 import { useCity } from '../context/useCity'
 import '../components/stop-map.css'
@@ -40,19 +39,6 @@ function crewPin(desig, label) {
   })
 }
 
-const STATUS_COLOR = { green: '#1e874b', red: '#c0392b', yellow: '#b7791f', blue: '#6b7280' }
-
-function vehiclePin(label, status) {
-  const color = STATUS_COLOR[status] || '#6b7280'
-  const esc = String(label || '').replace(/"/g, '&quot;').replace(/</g, '&lt;')
-  return L.divIcon({
-    className: 'cm-pin-icon',
-    html: `<div class="cm-veh-wrap"><div class="cm-veh-dot" style="background:${color}">🚐</div><div class="cm-veh-label" style="background:${color}">${esc}</div></div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-    popupAnchor: [0, -20],
-  })
-}
 
 function airportPin() {
   return L.divIcon({
@@ -120,7 +106,12 @@ export default function CrewMap() {
   const [selectedId, setSelectedId]   = useState(null)
   const [clustered, setClustered]     = useState(true)
   const [showVehicles, setShowVehicles] = useState(false)
-  const [liveVehicles, setLiveVehicles] = useState([])  // { vehicle_no, lat, lng, status, speed }
+
+  // tracker URLs for the currently-scoped cities (drives the iframe src list)
+  const trackerUrls = useMemo(() => {
+    const cities = cityId ? allCities.filter((c) => c.id === cityId) : allCities
+    return [...new Set(cities.map((c) => c.tracker_url).filter(Boolean))]
+  }, [allCities, cityId])
 
   // ── fetch ───────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -134,42 +125,6 @@ export default function CrewMap() {
     if (cityId) q = q.eq('city_id', cityId)
     q.then(({ data }) => { setCrew(data ?? []); setLoading(false) })
   }, [cityId, can])
-
-  // ── live vehicle positions (polls every 15s when showVehicles is on) ────────
-  const allCitiesRef = useRef(allCities)
-  useEffect(() => { allCitiesRef.current = allCities }, [allCities])
-
-  useEffect(() => {
-    if (!showVehicles) { setLiveVehicles([]); return }
-    let alive = true
-    let retryTimer = null
-
-    const load = async () => {
-      const cities = allCitiesRef.current
-      const scoped = cityId ? cities.filter((c) => c.id === cityId) : cities
-      const urls = scoped.map((c) => c.tracker_url).filter(Boolean)
-      if (!urls.length) return
-
-      const results = await Promise.all(urls.map(fetchFleetTracker))
-      const all = results.flat()
-      const byPlate = {}
-      all.forEach((v) => { if (v.name) byPlate[v.name.trim().toUpperCase()] = v })
-      const vehicles = Object.values(byPlate)
-
-      if (!alive) return
-      setLiveVehicles(vehicles)
-
-      // AI Track server returns empty items on first cold request — retry once
-      // after 2 s so the user doesn't wait the full 15 s polling interval
-      if (vehicles.length === 0 && alive) {
-        retryTimer = setTimeout(() => { if (alive) load() }, 2000)
-      }
-    }
-
-    load()
-    const t = setInterval(load, 15000)
-    return () => { alive = false; clearInterval(t); clearTimeout(retryTimer) }
-  }, [showVehicles, cityId])  // allCities via ref — no restart on reference change
 
   // ── derived ─────────────────────────────────────────────────────────────────
   const designations = useMemo(
@@ -238,7 +193,7 @@ export default function CrewMap() {
           className={`cm-cluster-btn${showVehicles ? ' active' : ''}`}
           onClick={() => setShowVehicles((v) => !v)}
         >
-          <Truck size={13} /> Vehicles {showVehicles && liveVehicles.length > 0 && `(${liveVehicles.length})`}
+          <Truck size={13} /> Vehicles
         </button>
         <button
           className={`cm-cluster-btn${clustered ? ' active' : ''}`}
@@ -342,90 +297,89 @@ export default function CrewMap() {
           </div>
         </div>
 
-        {/* map */}
+        {/* map — Leaflet crew map, or AI Track iframe when Vehicles is on */}
         <div className="cm-map">
-          <MapContainer
-            center={[31.5, 74.3]}
-            zoom={10}
-            scrollWheelZoom
-            style={{ height: '100%', width: '100%' }}
-          >
-            <TileLayer
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            />
-            <FixSize />
-            <FitAll pts={allPts} />
-            <FlyTo target={flyTarget} />
+          {showVehicles && trackerUrls.length > 0 ? (
+            <div className="cm-tracker-wrap">
+              {trackerUrls.map((url) => (
+                <iframe
+                  key={url}
+                  src={url}
+                  title="Vehicle Tracker"
+                  className="cm-tracker-iframe"
+                  style={{ flex: 1, border: 0, minHeight: 0 }}
+                  allowFullScreen
+                />
+              ))}
+            </div>
+          ) : showVehicles && trackerUrls.length === 0 ? (
+            <div className="cm-tracker-empty">
+              <span>No tracker link configured for this city.<br />Add one in Settings → Live Tracker.</span>
+            </div>
+          ) : (
+            <MapContainer
+              center={[31.5, 74.3]}
+              zoom={10}
+              scrollWheelZoom
+              style={{ height: '100%', width: '100%' }}
+            >
+              <TileLayer
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              />
+              <FixSize />
+              <FitAll pts={allPts} />
+              <FlyTo target={flyTarget} />
 
-            {/* airport markers */}
-            {airports.map((city) => (
-              <Marker key={city.id} position={[city.airport_lat, city.airport_lng]} icon={airportPin()}>
-                <Tooltip permanent direction="top" offset={[0, -16]} className="cm-airport-tooltip">
-                  {city.airport_name || `${city.name} Airport`}
-                </Tooltip>
-              </Marker>
-            ))}
+              {/* airport markers */}
+              {airports.map((city) => (
+                <Marker key={city.id} position={[city.airport_lat, city.airport_lng]} icon={airportPin()}>
+                  <Tooltip permanent direction="top" offset={[0, -16]} className="cm-airport-tooltip">
+                    {city.airport_name || `${city.name} Airport`}
+                  </Tooltip>
+                </Marker>
+              ))}
 
-            {/* live vehicle markers */}
-            {showVehicles && liveVehicles.map((v) => (
-              <Marker
-                key={v.id}
-                position={[v.lat, v.lng]}
-                icon={vehiclePin(v.name, v.status)}
-              >
-                <Popup className="cm-popup-wrap">
-                  <div className="cm-popup">
-                    <strong className="cm-popup-name">{v.name}</strong>
-                    <span className="cm-popup-row cm-popup-desig" style={{ color: STATUS_COLOR[v.status] || '#6b7280' }}>
-                      {v.status === 'green' ? 'Moving' : v.status === 'red' ? 'Stopped' : v.status === 'yellow' ? 'Engine on' : 'Offline'}
-                    </span>
-                    {v.speed > 0 && <span className="cm-popup-row">{v.speed} km/h</span>}
-                    {v.address && <span className="cm-popup-row cm-popup-city">{v.address}</span>}
-                  </div>
-                </Popup>
-              </Marker>
-            ))}
-
-            {/* crew markers — grouped or individual based on toggle */}
-            {(() => {
-              const markers = withCoords.map((c) => {
-                const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
-                return (
-                  <Marker
-                    key={c.id}
-                    position={[c.stop_lat, c.stop_lng]}
-                    icon={crewPin(c.designation, label)}
-                    eventHandlers={{ click: () => setSelectedId(c.id) }}
-                  >
-                    <Popup className="cm-popup-wrap">
-                      <div className="cm-popup">
-                        <strong className="cm-popup-name">{c.name}</strong>
-                        {c.stop_name   && <span className="cm-popup-row">{c.stop_name}</span>}
-                        {c.designation && <span className="cm-popup-row cm-popup-desig"
-                          style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
-                        {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
-                        {c.airport_km != null && (
-                          <span className="cm-popup-row cm-popup-km">
-                            Airport: {Number(c.airport_km).toFixed(2)} km
+              {/* crew markers — grouped or individual based on toggle */}
+              {(() => {
+                const markers = withCoords.map((c) => {
+                  const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
+                  return (
+                    <Marker
+                      key={c.id}
+                      position={[c.stop_lat, c.stop_lng]}
+                      icon={crewPin(c.designation, label)}
+                      eventHandlers={{ click: () => setSelectedId(c.id) }}
+                    >
+                      <Popup className="cm-popup-wrap">
+                        <div className="cm-popup">
+                          <strong className="cm-popup-name">{c.name}</strong>
+                          {c.stop_name   && <span className="cm-popup-row">{c.stop_name}</span>}
+                          {c.designation && <span className="cm-popup-row cm-popup-desig"
+                            style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
+                          {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
+                          {c.airport_km != null && (
+                            <span className="cm-popup-row cm-popup-km">
+                              Airport: {Number(c.airport_km).toFixed(2)} km
+                            </span>
+                          )}
+                          <span className="cm-popup-coords">
+                            {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
                           </span>
-                        )}
-                        <span className="cm-popup-coords">
-                          {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
-                        </span>
-                        <button className="btn cm-copy-btn" onClick={() => copyCrew(c)}>
-                          <Copy size={13} /> Copy Coordinates
-                        </button>
-                      </div>
-                    </Popup>
-                  </Marker>
-                )
-              })
-              return clustered
-                ? <MarkerClusterGroup chunkedLoading maxClusterRadius={60} showCoverageOnHover={false}>{markers}</MarkerClusterGroup>
-                : markers
-            })()}
-          </MapContainer>
+                          <button className="btn cm-copy-btn" onClick={() => copyCrew(c)}>
+                            <Copy size={13} /> Copy Coordinates
+                          </button>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  )
+                })
+                return clustered
+                  ? <MarkerClusterGroup chunkedLoading maxClusterRadius={60} showCoverageOnHover={false}>{markers}</MarkerClusterGroup>
+                  : markers
+              })()}
+            </MapContainer>
+          )}
         </div>
       </div>
     </div>

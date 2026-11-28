@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, Marker, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
+import MarkerClusterGroup from 'react-leaflet-cluster'
+import 'react-leaflet-cluster/dist/assets/MarkerCluster.css'
+import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Copy, LocateFixed, Search } from 'lucide-react'
+import { Copy, LocateFixed, Search, Truck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
+import { fetchFleetTracker } from '../lib/tracker'
 import { useAuth } from '../context/useAuth'
 import { useCity } from '../context/useCity'
 import '../components/stop-map.css'
@@ -29,18 +33,34 @@ function crewPin(desig, label) {
   const esc = String(label || '').replace(/"/g, '&quot;').replace(/</g, '&lt;')
   return L.divIcon({
     className: 'cm-pin-icon',
-    html: `<div class="cm-pin-wrap"><svg class="cm-map-pin" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="fill:${color}"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" fill="rgba(255,255,255,0.3)"/></svg><div class="cm-pin-label" style="background:${color}">${esc}</div></div>`,
-    iconAnchor: [9, 22],
-    popupAnchor: [0, -24],
+    html: `<div class="cm-pin-wrap"><svg width="35" height="44" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="fill:${color};filter:drop-shadow(0 3px 6px rgba(0,0,0,0.5));display:block;flex-shrink:0;min-width:35px"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg><div class="cm-pin-label" style="background:${color}">${esc}</div></div>`,
+    iconSize: [35, 44],
+    iconAnchor: [18, 44],
+    popupAnchor: [18, -46],
+  })
+}
+
+const STATUS_COLOR = { green: '#1e874b', red: '#c0392b', yellow: '#b7791f', blue: '#6b7280' }
+
+function vehiclePin(label, status) {
+  const color = STATUS_COLOR[status] || '#6b7280'
+  const esc = String(label || '').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+  return L.divIcon({
+    className: 'cm-pin-icon',
+    html: `<div class="cm-veh-wrap"><div class="cm-veh-dot" style="background:${color}">🚐</div><div class="cm-veh-label" style="background:${color}">${esc}</div></div>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    popupAnchor: [0, -20],
   })
 }
 
 function airportPin() {
   return L.divIcon({
     className: 'cm-pin-icon',
-    html: `<div class="cm-pin-wrap"><div class="cm-airport-dot">✈</div></div>`,
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -16],
+    html: `<div class="cm-airport-wrap"><div class="cm-airport-dot">✈</div></div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+    popupAnchor: [0, -20],
   })
 }
 
@@ -98,6 +118,9 @@ export default function CrewMap() {
   const [desigFilter, setDesigFilter] = useState('')
   const [flyTarget, setFlyTarget] = useState(null)
   const [selectedId, setSelectedId]   = useState(null)
+  const [clustered, setClustered]     = useState(true)
+  const [showVehicles, setShowVehicles] = useState(false)
+  const [liveVehicles, setLiveVehicles] = useState([])  // { vehicle_no, lat, lng, status, speed }
 
   // ── fetch ───────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -111,6 +134,31 @@ export default function CrewMap() {
     if (cityId) q = q.eq('city_id', cityId)
     q.then(({ data }) => { setCrew(data ?? []); setLoading(false) })
   }, [cityId, can])
+
+  // ── live vehicle positions (polls every 15s when showVehicles is on) ────────
+  const allCitiesRef = useRef(allCities)
+  useEffect(() => { allCitiesRef.current = allCities }, [allCities])
+
+  useEffect(() => {
+    if (!showVehicles) { setLiveVehicles([]); return }
+    let alive = true
+
+    const load = async () => {
+      const cities = allCitiesRef.current
+      const scoped = cityId ? cities.filter((c) => c.id === cityId) : cities
+      const urls = scoped.map((c) => c.tracker_url).filter(Boolean)
+      if (!urls.length) return
+
+      const results = await Promise.all(urls.map(fetchFleetTracker))
+      const byPlate = {}
+      results.flat().forEach((v) => { if (v.name) byPlate[v.name.trim().toUpperCase()] = v })
+      if (alive) setLiveVehicles(Object.values(byPlate))
+    }
+
+    load()
+    const t = setInterval(load, 15000)
+    return () => { alive = false; clearInterval(t) }
+  }, [showVehicles, cityId])  // allCities via ref — no restart on reference change
 
   // ── derived ─────────────────────────────────────────────────────────────────
   const designations = useMemo(
@@ -175,6 +223,18 @@ export default function CrewMap() {
           <span>{loading ? '…' : withCoords.length} on map</span>
           {noCoords.length > 0 && <span className="cm-no-loc">{noCoords.length} no location</span>}
         </div>
+        <button
+          className={`cm-cluster-btn${showVehicles ? ' active' : ''}`}
+          onClick={() => setShowVehicles((v) => !v)}
+        >
+          <Truck size={13} /> Vehicles {showVehicles && liveVehicles.length > 0 && `(${liveVehicles.length})`}
+        </button>
+        <button
+          className={`cm-cluster-btn${clustered ? ' active' : ''}`}
+          onClick={() => setClustered((v) => !v)}
+        >
+          {clustered ? 'Grouped' : 'Ungrouped'}
+        </button>
       </div>
 
       {/* ── body: left list + map ────────────────────────────────── */}
@@ -296,39 +356,64 @@ export default function CrewMap() {
               </Marker>
             ))}
 
-            {/* crew markers */}
-            {withCoords.map((c) => {
-              const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
-              return (
-                <Marker
-                  key={c.id}
-                  position={[c.stop_lat, c.stop_lng]}
-                  icon={crewPin(c.designation, label)}
-                  eventHandlers={{ click: () => setSelectedId(c.id) }}
-                >
-                  <Popup className="cm-popup-wrap">
-                    <div className="cm-popup">
-                      <strong className="cm-popup-name">{c.name}</strong>
-                      {c.stop_name   && <span className="cm-popup-row">{c.stop_name}</span>}
-                      {c.designation && <span className="cm-popup-row cm-popup-desig"
-                        style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
-                      {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
-                      {c.airport_km != null && (
-                        <span className="cm-popup-row cm-popup-km">
-                          Airport: {Number(c.airport_km).toFixed(2)} km
+            {/* live vehicle markers */}
+            {showVehicles && liveVehicles.map((v) => (
+              <Marker
+                key={v.id}
+                position={[v.lat, v.lng]}
+                icon={vehiclePin(v.name, v.status)}
+              >
+                <Popup className="cm-popup-wrap">
+                  <div className="cm-popup">
+                    <strong className="cm-popup-name">{v.name}</strong>
+                    <span className="cm-popup-row cm-popup-desig" style={{ color: STATUS_COLOR[v.status] || '#6b7280' }}>
+                      {v.status === 'green' ? 'Moving' : v.status === 'red' ? 'Stopped' : v.status === 'yellow' ? 'Engine on' : 'Offline'}
+                    </span>
+                    {v.speed > 0 && <span className="cm-popup-row">{v.speed} km/h</span>}
+                    {v.address && <span className="cm-popup-row cm-popup-city">{v.address}</span>}
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+
+            {/* crew markers — grouped or individual based on toggle */}
+            {(() => {
+              const markers = withCoords.map((c) => {
+                const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
+                return (
+                  <Marker
+                    key={c.id}
+                    position={[c.stop_lat, c.stop_lng]}
+                    icon={crewPin(c.designation, label)}
+                    eventHandlers={{ click: () => setSelectedId(c.id) }}
+                  >
+                    <Popup className="cm-popup-wrap">
+                      <div className="cm-popup">
+                        <strong className="cm-popup-name">{c.name}</strong>
+                        {c.stop_name   && <span className="cm-popup-row">{c.stop_name}</span>}
+                        {c.designation && <span className="cm-popup-row cm-popup-desig"
+                          style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
+                        {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
+                        {c.airport_km != null && (
+                          <span className="cm-popup-row cm-popup-km">
+                            Airport: {Number(c.airport_km).toFixed(2)} km
+                          </span>
+                        )}
+                        <span className="cm-popup-coords">
+                          {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
                         </span>
-                      )}
-                      <span className="cm-popup-coords">
-                        {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
-                      </span>
-                      <button className="btn cm-copy-btn" onClick={() => copyCrew(c)}>
-                        <Copy size={13} /> Copy Coordinates
-                      </button>
-                    </div>
-                  </Popup>
-                </Marker>
-              )
-            })}
+                        <button className="btn cm-copy-btn" onClick={() => copyCrew(c)}>
+                          <Copy size={13} /> Copy Coordinates
+                        </button>
+                      </div>
+                    </Popup>
+                  </Marker>
+                )
+              })
+              return clustered
+                ? <MarkerClusterGroup chunkedLoading maxClusterRadius={60} showCoverageOnHover={false}>{markers}</MarkerClusterGroup>
+                : markers
+            })()}
           </MapContainer>
         </div>
       </div>

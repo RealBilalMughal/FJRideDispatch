@@ -142,6 +142,7 @@ export default function CrewMap() {
   useEffect(() => {
     if (!showVehicles) { setLiveVehicles([]); return }
     let alive = true
+    let retryTimer = null
 
     const load = async () => {
       const cities = allCitiesRef.current
@@ -150,14 +151,24 @@ export default function CrewMap() {
       if (!urls.length) return
 
       const results = await Promise.all(urls.map(fetchFleetTracker))
+      const all = results.flat()
       const byPlate = {}
-      results.flat().forEach((v) => { if (v.name) byPlate[v.name.trim().toUpperCase()] = v })
-      if (alive) setLiveVehicles(Object.values(byPlate))
+      all.forEach((v) => { if (v.name) byPlate[v.name.trim().toUpperCase()] = v })
+      const vehicles = Object.values(byPlate)
+
+      if (!alive) return
+      setLiveVehicles(vehicles)
+
+      // AI Track server returns empty items on first cold request — retry once
+      // after 2 s so the user doesn't wait the full 15 s polling interval
+      if (vehicles.length === 0 && alive) {
+        retryTimer = setTimeout(() => { if (alive) load() }, 2000)
+      }
     }
 
     load()
     const t = setInterval(load, 15000)
-    return () => { alive = false; clearInterval(t) }
+    return () => { alive = false; clearInterval(t); clearTimeout(retryTimer) }
   }, [showVehicles, cityId])  // allCities via ref — no restart on reference change
 
   // ── derived ─────────────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@ import {
   Gauge,
   IdCard,
   LayoutDashboard,
+  MapPinned,
   Plane,
   Route,
   Satellite,
@@ -49,6 +50,7 @@ const NAV_SECTIONS = [
     label: 'Roster',
     items: [
       { to: '/crew', label: 'Crew', icon: Users2, page: 'crew' },
+      { to: '/crew-map', label: 'Crew Map', icon: MapPinned, page: 'crew' },
       { to: '/flights', label: 'Flights', icon: Plane, page: 'flights' },
     ],
   },

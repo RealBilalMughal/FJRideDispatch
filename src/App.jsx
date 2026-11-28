@@ -21,6 +21,7 @@ const Users = lazy(() => import('./pages/Users'))
 const RoleAccess = lazy(() => import('./pages/RoleAccess'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Odometer = lazy(() => import('./pages/Odometer'))
+const CrewMap = lazy(() => import('./pages/CrewMap'))
 const Profile = lazy(() => import('./pages/Profile'))
 const DriverPublicProfile = lazy(() => import('./pages/DriverPublicProfile'))
 
@@ -44,6 +45,7 @@ export default function App() {
           <Route path="tracker" element={<Tracker />} />
           <Route path="reports" element={<Reports />} />
           <Route path="crew" element={<Crew />} />
+          <Route path="crew-map" element={<CrewMap />} />
           <Route path="flights" element={<Flights />} />
           <Route path="vendors" element={<Vendors />} />
           <Route path="drivers" element={<Drivers />} />

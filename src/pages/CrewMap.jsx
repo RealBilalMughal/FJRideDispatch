@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, Marker, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Copy, Search } from 'lucide-react'
+import { Copy, LocateFixed, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/useAuth'
@@ -10,33 +10,46 @@ import { useCity } from '../context/useCity'
 import '../components/stop-map.css'
 import './CrewMap.css'
 
-// small accent dot — permanent tooltip carries the label
-const DOT_ICON = L.divIcon({
-  className: 'cm-dot-icon',
-  html: '<div class="cm-dot"></div>',
-  iconSize: [12, 12],
-  iconAnchor: [6, 6],
-  popupAnchor: [0, -10],
-})
+// ── icons ────────────────────────────────────────────────────────────────────
 
-// Fit all visible markers into view (runs once on initial load)
-function FitAll({ markers, done }) {
-  const map = useMap()
-  const fittedRef = useRef(false)
-  useEffect(() => {
-    if (fittedRef.current || !markers.length) return
-    fittedRef.current = true
-    const bounds = L.latLngBounds(markers.map((m) => [m.stop_lat, m.stop_lng]))
-    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 14 })
-    done()
-  }, [markers, map, done])
-  return null
+const DESIG_COLORS = [
+  '#3471b8', '#1e874b', '#b7791f', '#c0392b',
+  '#7c3aed', '#0e7490', '#be185d', '#854d0e',
+]
+const desigColorMap = {}
+let colorIdx = 0
+function desigColor(desig) {
+  const key = (desig || '').trim().toLowerCase() || '__none__'
+  if (!desigColorMap[key]) desigColorMap[key] = DESIG_COLORS[colorIdx++ % DESIG_COLORS.length]
+  return desigColorMap[key]
 }
+
+function crewPin(desig, label) {
+  const color = desigColor(desig)
+  const esc = String(label || '').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+  return L.divIcon({
+    className: 'cm-pin-icon',
+    html: `<div class="cm-pin-wrap"><div class="cm-pin-dot" style="background:${color}"></div><div class="cm-pin-label" style="background:${color}">${esc}</div></div>`,
+    iconAnchor: [5, 5],
+    popupAnchor: [0, -12],
+  })
+}
+
+function airportPin() {
+  return L.divIcon({
+    className: 'cm-pin-icon',
+    html: `<div class="cm-pin-wrap"><div class="cm-airport-dot">✈</div></div>`,
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -16],
+  })
+}
+
+// ── map helpers ───────────────────────────────────────────────────────────────
 
 function FixSize() {
   const map = useMap()
   useEffect(() => {
-    const fix = () => map.invalidateSize()
+    const fix = () => { try { map.invalidateSize() } catch { /* ignore */ } }
     const t1 = setTimeout(fix, 0)
     const t2 = setTimeout(fix, 300)
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fix) : null
@@ -46,116 +59,266 @@ function FixSize() {
   return null
 }
 
+function FitAll({ pts }) {
+  const map = useMap()
+  const done = useRef(false)
+  useEffect(() => {
+    if (done.current || !pts.length) return
+    done.current = true
+    setTimeout(() => {
+      try {
+        map.invalidateSize()
+        if (pts.length === 1) map.setView([pts[0][0], pts[0][1]], 14)
+        else map.fitBounds(L.latLngBounds(pts).pad(0.2))
+      } catch { /* ignore */ }
+    }, 250)
+  }, [map, pts])
+  return null
+}
+
+function FlyTo({ target }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!target) return
+    try { map.flyTo([target.lat, target.lng], Math.max(map.getZoom(), 15), { duration: 0.7 }) }
+    catch { /* ignore */ }
+  }, [map, target])
+  return null
+}
+
+// ── page ──────────────────────────────────────────────────────────────────────
+
 export default function CrewMap() {
   const { can } = useAuth()
-  const { cityId } = useCity()
-  const [crew, setCrew] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [fitted, setFitted] = useState(false)
+  const { cityId, allCities } = useCity()
 
+  const [crew, setCrew]           = useState([])
+  const [loading, setLoading]     = useState(true)
+  const [search, setSearch]       = useState('')
+  const [desigFilter, setDesigFilter] = useState('')
+  const [flyTarget, setFlyTarget] = useState(null)
+  const [selectedId, setSelectedId]   = useState(null)
+
+  // ── fetch ───────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!can('crew', 'view')) { setLoading(false); return }
     setLoading(true)
     let q = supabase
       .from('crew')
-      .select('id, name, stop_name, stop_lat, stop_lng, city:cities(id, name)')
+      .select('id, name, stop_name, stop_lat, stop_lng, designation, city_id, city:cities(id, name)')
       .eq('is_active', true)
-      .not('stop_lat', 'is', null)
-      .not('stop_lng', 'is', null)
       .order('name')
     if (cityId) q = q.eq('city_id', cityId)
-    q.then(({ data }) => { setCrew(data ?? []); setLoading(false); setFitted(false) })
+    q.then(({ data }) => { setCrew(data ?? []); setLoading(false) })
   }, [cityId, can])
+
+  // ── derived ─────────────────────────────────────────────────────────────────
+  const designations = useMemo(
+    () => [...new Set(crew.map((c) => c.designation).filter(Boolean))].sort(),
+    [crew],
+  )
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return crew
-    return crew.filter(
-      (c) => c.name.toLowerCase().includes(q) || (c.stop_name ?? '').toLowerCase().includes(q),
-    )
-  }, [crew, search])
+    return crew.filter((c) => {
+      if (desigFilter && c.designation !== desigFilter) return false
+      if (!q) return true
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.stop_name ?? '').toLowerCase().includes(q) ||
+        (c.designation ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [crew, search, desigFilter])
 
-  const copy = useCallback((c) => {
+  const withCoords = useMemo(
+    () => filtered.filter((c) => Number.isFinite(c.stop_lat) && Number.isFinite(c.stop_lng)),
+    [filtered],
+  )
+  const noCoords = useMemo(
+    () => filtered.filter((c) => !Number.isFinite(c.stop_lat) || !Number.isFinite(c.stop_lng)),
+    [filtered],
+  )
+
+  const allPts = useMemo(() => withCoords.map((c) => [c.stop_lat, c.stop_lng]), [withCoords])
+
+  // visible airports (from allCities, scoped to current city filter)
+  const airports = useMemo(() => {
+    const cities = cityId
+      ? allCities.filter((c) => c.id === cityId)
+      : allCities
+    return cities.filter((c) => Number.isFinite(c.airport_lat) && Number.isFinite(c.airport_lng))
+  }, [allCities, cityId])
+
+  // ── handlers ────────────────────────────────────────────────────────────────
+  const copyCrew = useCallback((c) => {
     navigator.clipboard.writeText(`${c.stop_lat}, ${c.stop_lng}`)
       .then(() => toast.success('Coordinates copied'))
       .catch(() => toast.error('Copy failed'))
+  }, [])
+
+  const selectCrew = useCallback((c) => {
+    if (!Number.isFinite(c.stop_lat)) { toast('No location saved for this crew member'); return }
+    setSelectedId(c.id)
+    setFlyTarget({ lat: c.stop_lat, lng: c.stop_lng })
   }, [])
 
   if (!can('crew', 'view')) return <div className="page"><p className="muted">No access.</p></div>
 
   return (
     <div className="page cm-page">
+
+      {/* ── header ─────────────────────────────────────────────── */}
       <div className="page-head">
-        <div>
-          <h1 className="page-title">Crew Map</h1>
+        <h1 className="page-title">Crew Map</h1>
+        <div className="cm-stats">
+          <span>{loading ? '…' : withCoords.length} on map</span>
+          {noCoords.length > 0 && <span className="cm-no-loc">{noCoords.length} no location</span>}
         </div>
-        <span className="cm-count">{loading ? '…' : `${filtered.length} crew`}</span>
       </div>
 
-      <div className="cm-search-row">
-        <div className="cm-search-wrap">
-          <Search size={14} className="cm-search-icon" />
-          <input
-            className="input cm-search-input"
-            placeholder="Search name or stop…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        {search && (
-          <button className="btn btn-ghost cm-clear-btn" onClick={() => setSearch('')}>
-            Clear
-          </button>
-        )}
-      </div>
+      {/* ── body: left list + map ────────────────────────────────── */}
+      <div className="cm-layout">
 
-      <div className="cm-map-wrap">
-        {!loading && crew.length === 0 && (
-          <div className="cm-empty">No crew with saved coordinates{cityId ? ' in this city' : ''}.</div>
-        )}
-        <MapContainer
-          center={[31.5, 74.3]}
-          zoom={10}
-          scrollWheelZoom
-          style={{ height: '100%', width: '100%' }}
-        >
-          <TileLayer
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          />
-          <FixSize />
-          {!fitted && (
-            <FitAll markers={crew} done={() => setFitted(true)} />
+        {/* left panel */}
+        <div className="cm-list">
+
+          {/* search */}
+          <div className="cm-search">
+            <Search size={13} className="cm-search-icon" />
+            <input
+              className="cm-search-input"
+              placeholder="Search…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button className="cm-search-clear" onClick={() => setSearch('')}>✕</button>
+            )}
+          </div>
+
+          {/* designation filter */}
+          {designations.length > 0 && (
+            <select
+              className="input cm-desig-select"
+              value={desigFilter}
+              onChange={(e) => setDesigFilter(e.target.value)}
+            >
+              <option value="">All designations</option>
+              {designations.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
           )}
 
-          {filtered.map((c) => {
-            const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
-            return (
-              <Marker key={c.id} position={[c.stop_lat, c.stop_lng]} icon={DOT_ICON}>
-                <Tooltip permanent direction="auto" offset={[8, 0]} className="cm-tooltip">
-                  {label}
-                </Tooltip>
-                <Popup className="cm-popup-wrap">
-                  <div className="cm-popup">
-                    <strong className="cm-popup-name">{c.name}</strong>
-                    {c.stop_name && <span className="cm-popup-stop">{c.stop_name}</span>}
-                    {c.city?.name && <span className="cm-popup-city">{c.city.name}</span>}
-                    <span className="cm-popup-coords">
-                      {c.stop_lat.toFixed(5)}, {c.stop_lng.toFixed(5)}
+          {/* legend: designation → color */}
+          {designations.length > 1 && !desigFilter && (
+            <div className="cm-legend">
+              {designations.map((d) => (
+                <span key={d} className="cm-legend-item">
+                  <span className="cm-legend-dot" style={{ background: desigColor(d) }} />
+                  {d}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* crew list */}
+          <div className="cm-list-scroll">
+            {loading && <span className="cm-list-empty">Loading…</span>}
+
+            {!loading && filtered.length === 0 && (
+              <span className="cm-list-empty">No crew found.</span>
+            )}
+
+            {withCoords.map((c) => (
+              <button
+                key={c.id}
+                className={`cm-row${selectedId === c.id ? ' on' : ''}`}
+                onClick={() => selectCrew(c)}
+                title={c.stop_name || c.name}
+              >
+                <span className="cm-row-dot" style={{ background: desigColor(c.designation) }} />
+                <span className="cm-row-info">
+                  <span className="cm-row-name">{c.name}</span>
+                  {c.stop_name && <span className="cm-row-stop">{c.stop_name}</span>}
+                </span>
+                <LocateFixed size={12} className="cm-row-fly" />
+              </button>
+            ))}
+
+            {noCoords.length > 0 && (
+              <>
+                <div className="cm-list-divider">No location saved</div>
+                {noCoords.map((c) => (
+                  <div key={c.id} className="cm-row cm-row-noloc">
+                    <span className="cm-row-dot cm-row-dot-grey" />
+                    <span className="cm-row-info">
+                      <span className="cm-row-name">{c.name}</span>
+                      {c.designation && <span className="cm-row-stop">{c.designation}</span>}
                     </span>
-                    <button
-                      className="btn cm-copy-btn"
-                      onClick={() => copy(c)}
-                    >
-                      <Copy size={13} /> Copy Coordinates
-                    </button>
                   </div>
-                </Popup>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* map */}
+        <div className="cm-map">
+          <MapContainer
+            center={[31.5, 74.3]}
+            zoom={10}
+            scrollWheelZoom
+            style={{ height: '100%', width: '100%' }}
+          >
+            <TileLayer
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            />
+            <FixSize />
+            <FitAll pts={allPts} />
+            <FlyTo target={flyTarget} />
+
+            {/* airport markers */}
+            {airports.map((city) => (
+              <Marker key={city.id} position={[city.airport_lat, city.airport_lng]} icon={airportPin()}>
+                <Tooltip permanent direction="top" offset={[0, -16]} className="cm-airport-tooltip">
+                  {city.airport_name || `${city.name} Airport`}
+                </Tooltip>
               </Marker>
-            )
-          })}
-        </MapContainer>
+            ))}
+
+            {/* crew markers */}
+            {withCoords.map((c) => {
+              const label = c.stop_name ? `${c.name} - ${c.stop_name}` : c.name
+              return (
+                <Marker
+                  key={c.id}
+                  position={[c.stop_lat, c.stop_lng]}
+                  icon={crewPin(c.designation, label)}
+                  eventHandlers={{ click: () => setSelectedId(c.id) }}
+                >
+                  <Popup className="cm-popup-wrap">
+                    <div className="cm-popup">
+                      <strong className="cm-popup-name">{c.name}</strong>
+                      {c.stop_name   && <span className="cm-popup-row">{c.stop_name}</span>}
+                      {c.designation && <span className="cm-popup-row cm-popup-desig"
+                        style={{ color: desigColor(c.designation) }}>{c.designation}</span>}
+                      {c.city?.name  && <span className="cm-popup-row cm-popup-city">{c.city.name}</span>}
+                      <span className="cm-popup-coords">
+                        {c.stop_lat.toFixed(6)}, {c.stop_lng.toFixed(6)}
+                      </span>
+                      <button className="btn cm-copy-btn" onClick={() => copyCrew(c)}>
+                        <Copy size={13} /> Copy Coordinates
+                      </button>
+                    </div>
+                  </Popup>
+                </Marker>
+              )
+            })}
+          </MapContainer>
+        </div>
       </div>
     </div>
   )

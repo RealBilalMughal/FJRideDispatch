@@ -22,7 +22,6 @@ import {
   Sparkles,
   Trash2,
   Undo2,
-  Wifi,
   X,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -228,48 +227,6 @@ export default function Rides() {
       .then(({ data }) => setDrivers(data ?? []))
   }, [canView])
 
-  // Live flight status — fetched on demand only (quota-safe: 100 req/month).
-  // keyed by flight_no (uppercased), cached 30 min in-memory.
-  const FLIGHT_STATUS_TTL = 30 * 60 * 1000
-  const [rideFlightStatus, setRideFlightStatus] = useState({})
-  const flightCheckingRef = useRef(new Set())
-
-  const fetchFlightStatus = async (flightNo) => {
-    if (!flightNo) return
-    const key = flightNo.trim().toUpperCase()
-    if (flightCheckingRef.current.has(key)) return
-    const cached = rideFlightStatus[key]
-    if (cached && Date.now() - cached.checkedAt < FLIGHT_STATUS_TTL) return
-    flightCheckingRef.current.add(key)
-    try {
-      const { data, error } = await supabase.functions.invoke('flight-info', { body: { flight_iata: key } })
-      if (error || !data) return
-      setRideFlightStatus((prev) => ({
-        ...prev,
-        [key]: {
-          found: data.found,
-          status: data.status,
-          depDelay: data.departure?.delay,
-          arrDelay: data.arrival?.delay,
-          depTime: data.departure?.time,
-          arrTime: data.arrival?.time,
-          checkedAt: Date.now(),
-        },
-      }))
-    } finally {
-      flightCheckingRef.current.delete(key)
-    }
-  }
-
-  const checkAllVisibleFlights = () => {
-    const seen = new Set()
-    for (const r of pageRows) {
-      if (r.flight_no && (r.block_type === 'pickup' || r.block_type === 'dropoff')) {
-        const key = r.flight_no.trim().toUpperCase()
-        if (!seen.has(key)) { seen.add(key); fetchFlightStatus(r.flight_no) }
-      }
-    }
-  }
 
   // Ride Plan hand-off: /rides?planRow=<id> opens the Add Ride modal
   // pre-filled from that plan row (see src/pages/RidePlan.jsx's "Follow").
@@ -691,34 +648,6 @@ export default function Rides() {
     { key: 'date', header: 'Date', render: (r) => fmtDate(r.ride_date) },
     { key: 'dutysheet', header: 'Duty Sheet', render: (r) => fmtDate(r.duty_sheet_display) },
     { key: 'fno', header: 'Flight', render: (r) => r.flight_no || '—' },
-    {
-      key: 'fstatus',
-      header: 'Flight Status',
-      render: (r) => {
-        if (!r.flight_no || (r.block_type !== 'pickup' && r.block_type !== 'dropoff')) return null
-        const key = r.flight_no.trim().toUpperCase()
-        const s = rideFlightStatus[key]
-        if (!s) {
-          return (
-            <button
-              className="flight-check-btn"
-              title="Check live flight status"
-              onClick={(e) => { e.stopPropagation(); fetchFlightStatus(r.flight_no) }}
-            >
-              <Wifi size={12} />
-            </button>
-          )
-        }
-        if (!s.found) return <span className="rfs-status rfs-status-muted">Not found</span>
-        const delay = r.block_type === 'pickup' ? s.depDelay : s.arrDelay
-        if (s.status === 'cancelled') return <span className="rfs-status rfs-status-red">Cancelled</span>
-        if (s.status === 'diverted')  return <span className="rfs-status rfs-status-orange">Diverted</span>
-        if (s.status === 'active')    return <span className="rfs-status rfs-status-green">In air{delay > 0 ? ` +${delay}m` : ''}</span>
-        if (s.status === 'landed')    return <span className="rfs-status rfs-status-blue">Landed{delay > 0 ? ` +${delay}m` : ''}</span>
-        if (delay > 0)                return <span className="rfs-status rfs-status-orange">Delayed +{delay}m</span>
-        return <span className="rfs-status rfs-status-muted">On time</span>
-      },
-    },
     { key: 'fcode', header: 'Code', render: (r) => r.flight_code || '—' },
     { key: 'block', header: 'Block', render: (r) => blockLabel(r.block_type) },
     {
@@ -925,13 +854,6 @@ export default function Rides() {
         <div className="page-actions">
           <button className="icon-btn" onClick={fetchRows} title="Refresh">
             <RefreshCw size={15} />
-          </button>
-          <button
-            className="btn btn-ghost btn-square btn-sm"
-            onClick={checkAllVisibleFlights}
-            title="Check live flight status for all visible pickup/dropoff rides"
-          >
-            <Wifi size={14} /> Flight Status
           </button>
           <button
             className={`btn btn-ghost btn-square btn-sm${summaryOpen ? ' on' : ''}`}
@@ -2141,18 +2063,6 @@ function TripPlayback({ row, mapHeight = 200 }) {
   )
 }
 
-// ── Flight status helpers ──────────────────────────────────────────────────
-function flightStatusVariant(status, delay) {
-  if (status === 'active') return 'green'
-  if (status === 'landed') return 'blue'
-  if (status === 'cancelled' || status === 'diverted') return 'red'
-  if (delay > 0) return 'orange'
-  return 'muted'
-}
-function flightStatusLabel(status) {
-  const map = { active: 'In air', landed: 'Landed', cancelled: 'Cancelled', diverted: 'Diverted', scheduled: 'Scheduled', incident: 'Incident' }
-  return map[status] || (status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown')
-}
 
 // ── Ride form ─────────────────────────────────────────────────────────────
 export function RideModal({
@@ -2199,8 +2109,6 @@ export function RideModal({
   // above - same pattern, opposite direction. Chains off the dropoff ->
   // displays as "<dropoff ref>-R", cascades on delete.
   const [alsoReturnLeg, setAlsoReturnLeg] = useState(Boolean(initial?.alsoReturnLeg))
-  const [liveFlightData, setLiveFlightData] = useState(null) // full flight-info response
-  const [liveFlightFetching, setLiveFlightFetching] = useState(false)
 
   const initialCrew = row
     ? [...(row?.ride_crew || [])]
@@ -2297,23 +2205,6 @@ export function RideModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form.is_adhoc_vehicle, form.adhoc_vehicle_no, cityId, form.ride_date])
 
-  // Auto-fetch live flight status once on modal open (edit or view mode).
-  // In add mode the user picks a flight themselves, so pickFlight handles that.
-  useEffect(() => {
-    const flightNo = (row?.flight_no || form.flight_no)?.trim()
-    if (!flightNo) return
-    let alive = true
-    setLiveFlightFetching(true)
-    supabase.functions
-      .invoke('flight-info', { body: { flight_iata: flightNo } })
-      .then(({ data, error }) => {
-        if (!alive) return
-        if (!error && data?.found) setLiveFlightData(data)
-      })
-      .finally(() => { if (alive) setLiveFlightFetching(false) })
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const airport = useMemo(() => {
     const c = allowedCities.find((x) => x.id === cityId)
@@ -2357,11 +2248,10 @@ export function RideModal({
       .join('|')
   const savedRouteSig = useMemo(() => (row?.waypoints ? routeSig(row.waypoints) : null), [row])
 
-  // pick a flight -> snapshot + auto block + city + times; also fetches live
-  // departure/arrival time from AviationStack (fire-and-forget after registry fill)
-  const pickFlight = async (fid) => {
+  // pick a flight -> snapshot + auto block + city + times from the Flights registry
+  const pickFlight = (fid) => {
     const f = flights.find((x) => x.id === fid)
-    if (!f) { set('flight_id', ''); setLiveFlightData(null); return }
+    if (!f) { set('flight_id', ''); return }
     const block = f.block_type || form.block_type || 'pickup'
     const slot = primaryTimeSlot(block)
     const ft = toTime24(f.flight_time)
@@ -2378,31 +2268,6 @@ export function RideModal({
       checkout_new: slot === 'checkout' && !prev.checkout_new ? ft : prev.checkout_new,
     }))
     setCrewList([])
-    setLiveFlightData(null)
-
-    if (!f.flight_no?.trim()) return
-    setLiveFlightFetching(true)
-    try {
-      const { data, error } = await supabase.functions.invoke('flight-info', {
-        body: { flight_iata: f.flight_no.trim() },
-      })
-      if (error || !data?.found) return
-      const liveTime = slot === 'checkin' ? data.departure?.time : slot === 'checkout' ? data.arrival?.time : null
-      if (liveTime) {
-        setForm((prev) => ({
-          ...prev,
-          checkin_old: slot === 'checkin' ? liveTime : prev.checkin_old,
-          checkin_new: slot === 'checkin' && !prev.checkin_new ? liveTime : prev.checkin_new,
-          checkout_old: slot === 'checkout' ? liveTime : prev.checkout_old,
-          checkout_new: slot === 'checkout' && !prev.checkout_new ? liveTime : prev.checkout_new,
-        }))
-      }
-      setLiveFlightData(data)
-    } catch {
-      // silent fail — registry time stays
-    } finally {
-      setLiveFlightFetching(false)
-    }
   }
 
   // block change -> re-map the flight time to the right slot, trim crew to max
@@ -3025,30 +2890,6 @@ export function RideModal({
               <RvField label="Check-out" value={fmtTime12(row.checkout_old)} />
               <RvField label="Actual" value={fmtTime12(row.checkout_new)} />
             </div>
-            {liveFlightData?.found && (row.block_type === 'pickup' || row.block_type === 'dropoff') && (() => {
-              const isPickup = row.block_type === 'pickup'
-              const relevantDelay = isPickup ? liveFlightData.departure?.delay : liveFlightData.arrival?.delay
-              return (
-                <div className={`rfs-bar rfs-${flightStatusVariant(liveFlightData.status, relevantDelay)}`}>
-                  <span className="rfs-chip">{flightStatusLabel(liveFlightData.status)}</span>
-                  <span className="rfs-route">{liveFlightData.departure?.iata ?? ''}→{liveFlightData.arrival?.iata ?? ''}</span>
-                  <span className="rfs-time">
-                    Dep {liveFlightData.departure?.time ?? '—'}
-                    {liveFlightData.departure?.delay > 0 && <span className="rfs-delay"> +{liveFlightData.departure.delay}m</span>}
-                  </span>
-                  <span className="rfs-time rfs-dim">
-                    Arr {liveFlightData.arrival?.time ?? '—'}
-                    {liveFlightData.arrival?.delay > 0 && <span className="rfs-delay"> +{liveFlightData.arrival.delay}m</span>}
-                  </span>
-                  {canEdit && (
-                    <button type="button" className="btn rfs-apply-btn" onClick={() => setEditing(true)}>
-                      Edit ride
-                    </button>
-                  )}
-                </div>
-              )
-            })()}
-
             <div className="rv-crew">
               <span className="view-label">
                 Crew <span className="badge badge-accent">{displayCrewCount(row.ride_crew, row.block_type)}</span>
@@ -3280,9 +3121,7 @@ export function RideModal({
                 <div className="field">
                   <label htmlFor="r-cio">Check-in</label>
                   <input id="r-cio" type="time" className="input" value={form.checkin_old} disabled />
-                  <span className="field-hint">
-                    {liveFlightFetching ? 'Fetching live time…' : 'From the flight'}
-                  </span>
+                  <span className="field-hint">From the flight</span>
                 </div>
                 <div className="field">
                   <label htmlFor="r-cin">Actual</label>
@@ -3295,31 +3134,6 @@ export function RideModal({
                   />
                 </div>
               </div>
-              {liveFlightData?.found && (
-                <div className={`rfs-bar rfs-${flightStatusVariant(liveFlightData.status, liveFlightData.departure?.delay)}`}>
-                  <span className="rfs-chip">{flightStatusLabel(liveFlightData.status)}</span>
-                  <span className="rfs-route">{liveFlightData.departure?.iata ?? ''}→{liveFlightData.arrival?.iata ?? ''}</span>
-                  <span className="rfs-time">
-                    Dep {liveFlightData.departure?.time ?? '—'}
-                    {liveFlightData.departure?.delay > 0 && <span className="rfs-delay"> +{liveFlightData.departure.delay}m</span>}
-                  </span>
-                  <span className="rfs-time rfs-dim">
-                    Arr {liveFlightData.arrival?.time ?? '—'}
-                  </span>
-                  {liveFlightData.departure?.time && liveFlightData.departure.time !== form.checkin_old && (
-                    <button
-                      type="button"
-                      className="btn rfs-apply-btn"
-                      onClick={() => {
-                        setForm((prev) => ({ ...prev, checkin_old: liveFlightData.departure.time }))
-                        setStartTouched(false)
-                      }}
-                    >
-                      Apply Dep time
-                    </button>
-                  )}
-                </div>
-              )}
             </>
           )}
           {form.block_type === 'dropoff' && (
@@ -3328,9 +3142,7 @@ export function RideModal({
                 <div className="field">
                   <label htmlFor="r-coo">Check-out</label>
                   <input id="r-coo" type="time" className="input" value={form.checkout_old} disabled />
-                  <span className="field-hint">
-                    {liveFlightFetching ? 'Fetching live time…' : 'From the flight'}
-                  </span>
+                  <span className="field-hint">From the flight</span>
                 </div>
                 <div className="field">
                   <label htmlFor="r-con">Actual</label>
@@ -3343,31 +3155,6 @@ export function RideModal({
                   />
                 </div>
               </div>
-              {liveFlightData?.found && (
-                <div className={`rfs-bar rfs-${flightStatusVariant(liveFlightData.status, liveFlightData.arrival?.delay)}`}>
-                  <span className="rfs-chip">{flightStatusLabel(liveFlightData.status)}</span>
-                  <span className="rfs-route">{liveFlightData.departure?.iata ?? ''}→{liveFlightData.arrival?.iata ?? ''}</span>
-                  <span className="rfs-time rfs-dim">
-                    Dep {liveFlightData.departure?.time ?? '—'}
-                  </span>
-                  <span className="rfs-time">
-                    Arr {liveFlightData.arrival?.time ?? '—'}
-                    {liveFlightData.arrival?.delay > 0 && <span className="rfs-delay"> +{liveFlightData.arrival.delay}m</span>}
-                  </span>
-                  {liveFlightData.arrival?.time && liveFlightData.arrival.time !== form.checkout_old && (
-                    <button
-                      type="button"
-                      className="btn rfs-apply-btn"
-                      onClick={() => {
-                        setForm((prev) => ({ ...prev, checkout_old: liveFlightData.arrival.time }))
-                        setStartTouched(false)
-                      }}
-                    >
-                      Apply Arr time
-                    </button>
-                  )}
-                </div>
-              )}
             </>
           )}
 

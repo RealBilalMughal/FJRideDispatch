@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Download, Eye, Pencil, Plane, Plus, RefreshCw, Search, Shield, Trash2, Upload, UserCheck, Wifi } from 'lucide-react'
+import { Download, Eye, Pencil, Plane, Plus, RefreshCw, Shield, Trash2, Upload, UserCheck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/useAuth'
 import { useCity } from '../context/useCity'
@@ -88,50 +88,6 @@ export default function Flights() {
   const [deleting, setDeleting] = useState(false)
   const { selected, toggle, toggleAll, clear } = useSelection()
 
-  // Live status cache: flight_no → { status, depDelay, arrDelay, airline, checkedAt }
-  // 30-min TTL — avoids hammering the free API quota (100 req/month)
-  const [liveStatus, setLiveStatus] = useState({})
-  const checkingRef = useRef(new Set()) // in-flight requests
-
-  const CACHE_TTL = 30 * 60 * 1000 // 30 min
-
-  const fetchOneStatus = async (flightNo) => {
-    if (!flightNo) return
-    const cached = liveStatus[flightNo]
-    if (cached && Date.now() - cached.checkedAt < CACHE_TTL) return // still fresh
-    if (checkingRef.current.has(flightNo)) return // already in flight
-    checkingRef.current.add(flightNo)
-    const { data, error } = await supabase.functions.invoke('flight-info', { body: { flight_iata: flightNo } })
-    checkingRef.current.delete(flightNo)
-    if (error || !data) return
-    if (!data.found) {
-      setLiveStatus((prev) => ({ ...prev, [flightNo]: { status: 'not_found', checkedAt: Date.now() } }))
-      return
-    }
-    setLiveStatus((prev) => ({
-      ...prev,
-      [flightNo]: {
-        status: data.status,
-        depDelay: data.departure?.delay ?? null,
-        arrDelay: data.arrival?.delay ?? null,
-        airline: data.airline ?? null,
-        depTime: data.departure?.time ?? null,
-        arrTime: data.arrival?.time ?? null,
-        checkedAt: Date.now(),
-      },
-    }))
-  }
-
-  const [checkingAll, setCheckingAll] = useState(false)
-  const fetchAllVisible = async () => {
-    const unique = [...new Set(pageRows.map((r) => r.flight_no).filter(Boolean))]
-    if (!unique.length) return
-    setCheckingAll(true)
-    for (const fn of unique) await fetchOneStatus(fn)
-    setCheckingAll(false)
-    toast.success(`${unique.length} flights checked`)
-  }
-
   const list = useMemo(() => rows.map((r) => ({ ...r, city_name: r.city?.name ?? '' })), [rows])
 
   const filtered = useMemo(() => {
@@ -212,32 +168,6 @@ export default function Flights() {
     { key: 'time', header: 'Time', render: (r) => fmtTime12(r.flight_time) || '—' },
     { key: 'city', header: 'City', render: (r) => r.city_name || '—' },
     {
-      key: 'live',
-      header: 'Live',
-      render: (r) => {
-        const s = liveStatus[r.flight_no]
-        if (!s) {
-          return (
-            <button
-              className="icon-btn flight-check-btn"
-              title="Live status check karo"
-              onClick={() => fetchOneStatus(r.flight_no)}
-            >
-              <Wifi size={12} />
-            </button>
-          )
-        }
-        if (s.status === 'not_found') return <span className="fl-chip fl-muted">Not found</span>
-        const delay = s.depDelay || s.arrDelay || 0
-        if (s.status === 'cancelled') return <span className="fl-chip fl-red">Cancelled</span>
-        if (s.status === 'diverted') return <span className="fl-chip fl-orange">Diverted</span>
-        if (s.status === 'active') return <span className="fl-chip fl-green">In air{delay > 0 ? ` +${delay}m` : ''}</span>
-        if (s.status === 'landed') return <span className="fl-chip fl-blue">Landed{delay > 0 ? ` +${delay}m` : ''}</span>
-        if (delay > 0) return <span className="fl-chip fl-orange">Delayed +{delay}m</span>
-        return <span className="fl-chip fl-muted">On time</span>
-      },
-    },
-    {
       key: 'status',
       header: 'Status',
       render: (r) =>
@@ -297,15 +227,6 @@ export default function Flights() {
         <div className="page-actions">
           <button className="icon-btn" onClick={fetchRows} title="Refresh">
             <RefreshCw size={15} />
-          </button>
-          <button
-            className="btn btn-ghost btn-square btn-sm"
-            onClick={fetchAllVisible}
-            disabled={checkingAll}
-            title="Visible flights ka live status check karo (API quota uses)"
-          >
-            <Wifi size={14} />
-            {checkingAll ? 'Checking…' : 'Check status'}
           </button>
           <button className="btn btn-ghost btn-square btn-sm" onClick={exportCsv}>
             <Download size={14} /> Export
@@ -464,46 +385,8 @@ function FlightModal({ row, startInEdit = false, canEdit = true, allowedCities, 
   })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [fetching, setFetching] = useState(false)
-  const [fetchHint, setFetchHint] = useState(null) // { text, warn }
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
   const title = isAdd ? 'Add Flight' : editing ? `Edit ${row.flight_no}` : `${row.flight_no} · ID ${row.ref_no}`
-
-  const fetchFlightInfo = async () => {
-    const iata = form.flight_no.trim()
-    if (!iata) return toast.error('Pehle flight number likhein')
-    setFetching(true)
-    setFetchHint(null)
-    const { data, error } = await supabase.functions.invoke('flight-info', { body: { flight_iata: iata } })
-    setFetching(false)
-    if (error || data?.error) {
-      setFetchHint({ text: data?.error || error?.message || 'API error', warn: true })
-      return
-    }
-    if (!data?.found) {
-      setFetchHint({ text: `"${iata}" today ke schedule mein nahi mila — time manually likhein`, warn: true })
-      return
-    }
-    // auto-fill time: pickup → departure time, dropoff → arrival time, others → departure
-    const useArrival = form.block_type === 'dropoff'
-    const time = useArrival ? data.arrival?.time : data.departure?.time
-    if (time) set('flight_time', time)
-
-    // build hint text
-    const dep = data.departure
-    const arr = data.arrival
-    const parts = [data.airline ?? data.flight_iata]
-    if (dep?.iata && arr?.iata) parts.push(`${dep.iata} → ${arr.iata}`)
-    if (dep?.time) parts.push(`Dep ${dep.time}`)
-    if (arr?.time) parts.push(`Arr ${arr.time}`)
-    const delayMin = useArrival ? arr?.delay : dep?.delay
-    const warn = Boolean(delayMin && delayMin > 0)
-    if (warn) parts.push(`⚠ ${delayMin} min delay`)
-    else if (data.status === 'cancelled') parts.push('✕ Cancelled')
-    setFetchHint({ text: parts.join(' · '), warn: warn || data.status === 'cancelled' })
-    if (time) toast.success(`Time auto-fill hogaya (${time})`)
-    else toast('Flight mili lekin time empty hai — manually likhein')
-  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -568,16 +451,7 @@ function FlightModal({ row, startInEdit = false, canEdit = true, allowedCities, 
         {err && <div className="modal-error">{err}</div>}
         <div className="field">
           <label htmlFor="f-no">Flight number</label>
-          <div className="input-with-btn">
-            <input id="f-no" className="input" value={form.flight_no} onChange={(e) => { set('flight_no', e.target.value); setFetchHint(null) }} placeholder="e.g. 9P841" autoComplete="off" />
-            <button type="button" className="btn btn-ghost btn-square btn-sm fetch-btn" onClick={fetchFlightInfo} disabled={fetching} title="AviationStack se time fetch karo">
-              <Search size={13} />
-              {fetching ? 'Fetching…' : 'Fetch time'}
-            </button>
-          </div>
-          {fetchHint && (
-            <span className={`field-hint${fetchHint.warn ? ' field-hint-warn' : ''}`}>{fetchHint.text}</span>
-          )}
+          <input id="f-no" className="input" value={form.flight_no} onChange={(e) => set('flight_no', e.target.value)} placeholder="e.g. 9P841" autoComplete="off" />
         </div>
         <div className="field">
           <label htmlFor="f-code">Flight code</label>

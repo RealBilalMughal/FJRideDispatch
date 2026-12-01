@@ -57,6 +57,8 @@ Deno.serve(async (req) => {
 
   // 3. Create or update the auth user {vehicle_id}@drv.fjride
   const email = `${vehicle_id}@drv.fjride`
+  // PIN is 4 digits; Supabase requires ≥6 chars — pad with a fixed suffix
+  const authPassword = pin + 'FJrd'
 
   // Check if a profile with this email already exists
   const { data: existingProfile } = await admin
@@ -68,14 +70,14 @@ Deno.serve(async (req) => {
   if (existingProfile?.id) {
     // User exists — just update password
     const { error: upErr } = await admin.auth.admin.updateUserById(existingProfile.id, {
-      password: pin,
+      password: authPassword,
     })
     if (upErr) return json({ error: upErr.message }, 500)
   } else {
     // Create new auth user
     const { data: newUser, error: createErr } = await admin.auth.admin.createUser({
       email,
-      password: pin,
+      password: authPassword,
       email_confirm: true,
       user_metadata: { vehicle_id, vehicle_no: vehicle.vehicle_no },
     })

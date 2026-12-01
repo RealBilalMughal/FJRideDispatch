@@ -53,6 +53,7 @@ Deno.serve(async (req) => {
   }
 
   // 2. Sign in as {vehicle_id}@drv.fjride with PIN as password (anon client)
+  // PIN is padded the same way vehicle-pin EF stores it
   const anon = createClient(SUPABASE_URL, ANON_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   })
@@ -60,7 +61,7 @@ Deno.serve(async (req) => {
   const email = `${vehicle.id}@drv.fjride`
   const { data: authData, error: authErr } = await anon.auth.signInWithPassword({
     email,
-    password: pin,
+    password: pin + 'FJrd',
   })
 
   if (authErr || !authData?.session) {

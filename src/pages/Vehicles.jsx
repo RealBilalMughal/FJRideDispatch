@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Ban, Car, Download, Eye, Pencil, Plus, RefreshCw, Shield, Trash2, Upload, UserCheck } from 'lucide-react'
+import { Ban, Car, Download, Eye, KeyRound, Pencil, Plus, RefreshCw, Shield, Trash2, Upload, UserCheck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/useAuth'
 import { useCity } from '../context/useCity'
@@ -21,7 +21,7 @@ import StatCards from '../components/data/StatCards'
 
 const PAGE_SIZE = 15
 const SELECT =
-  'id, ref_no, vehicle_no, company, model, year, color, city_id, vendor_id, driver_id, night_driver_id, tracker_url, is_active, created_at, city:cities(name), vendor:vendors(ref_no, name)'
+  'id, ref_no, vehicle_no, company, model, year, color, city_id, vendor_id, driver_id, night_driver_id, tracker_url, driver_pin, is_active, created_at, city:cities(name), vendor:vendors(ref_no, name)'
 
 const EXPORT_COLS = [
   { key: 'ref_no', label: 'ID' },
@@ -107,6 +107,7 @@ export default function Vehicles() {
   const [trackerFilter, setTrackerFilter] = useState('all')
   const [addOpen, setAddOpen] = useState(false)
   const [detail, setDetail] = useState(null)
+  const [pinTarget, setPinTarget] = useState(null) // vehicle row to set PIN for
   const [importOpen, setImportOpen] = useState(false)
   const [pending, setPending] = useState(null) // { ids, label }
   const [deleting, setDeleting] = useState(false)
@@ -269,6 +270,11 @@ export default function Vehicles() {
           {canEdit && (
             <button title="Edit" onClick={() => setDetail({ row: r, edit: true })}>
               <Pencil size={13} />
+            </button>
+          )}
+          {canEdit && (
+            <button title="Set Driver PIN" onClick={() => setPinTarget(r)}>
+              <KeyRound size={13} />
             </button>
           )}
           {canDelete && (
@@ -467,6 +473,14 @@ export default function Vehicles() {
             setImportOpen(false)
             if (n) fetchRows()
           }}
+        />
+      )}
+
+      {pinTarget && (
+        <SetPinModal
+          row={pinTarget}
+          onClose={() => setPinTarget(null)}
+          onDone={() => { setPinTarget(null); fetchRows() }}
         />
       )}
 
@@ -806,6 +820,59 @@ function VehicleModal({ row, startInEdit = false, canEdit = true, drivers, vendo
           </button>
           <button type="submit" className="btn btn-square" disabled={busy}>
             {busy ? 'Saving…' : isAdd ? 'Add vehicle' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function SetPinModal({ row, onClose, onDone }) {
+  const [pin, setPin] = useState(row.driver_pin ?? '')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!/^\d{4}$/.test(pin)) { setErr('PIN must be exactly 4 digits'); return }
+    setErr('')
+    setBusy(true)
+    const { data, error } = await supabase.functions.invoke('vehicle-pin', {
+      body: { vehicle_id: row.id, pin },
+    })
+    setBusy(false)
+    if (error || data?.error) { setErr(data?.error ?? error?.message ?? 'Failed to set PIN'); return }
+    toast.success(`PIN set for ${row.vehicle_no}`)
+    onDone()
+  }
+
+  return (
+    <Modal open onClose={onClose} title={`Set Driver PIN · ${row.vehicle_no}`} width={360}>
+      <form className="modal-form" onSubmit={submit}>
+        {err && <div className="modal-error">{err}</div>}
+        <p className="confirm-msg">
+          Drivers sign in on the odometer page using the vehicle number and this 4-digit PIN.
+        </p>
+        <div className="field">
+          <label htmlFor="sp-pin">
+            PIN {row.driver_pin && <span className="field-hint" style={{ display: 'inline' }}>· Current: {row.driver_pin}</span>}
+          </label>
+          <input
+            id="sp-pin"
+            className="input"
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            autoComplete="off"
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            placeholder="e.g. 1234"
+          />
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="btn btn-ghost btn-square" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-square" disabled={busy}>
+            {busy ? 'Saving…' : 'Save PIN'}
           </button>
         </div>
       </form>

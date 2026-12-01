@@ -127,23 +127,21 @@ export default function DriverOdometer() {
   const [saving, setSaving] = useState(false)
 
   // ── load assigned vehicle ──────────────────────────────────────
+  // Driver auth users have email = {vehicle_id}@drv.fjride; extract vehicle_id from it.
   useEffect(() => {
     const load = async () => {
       setVehicleLoading(true)
-      const { data: driverRows } = await supabase.from('drivers').select('id')
-        .eq('contact', profile?.phone ?? '').limit(1)
-      const driverId = driverRows?.[0]?.id
-      if (driverId) {
+      const vehicleId = profile?.email?.split('@')[0]
+      if (vehicleId) {
         const { data: vData } = await supabase.from('vehicles')
-          .select('id, vehicle_no, city_id').eq('is_active', true)
-          .or(`driver_id.eq.${driverId},night_driver_id.eq.${driverId}`)
-          .limit(1).maybeSingle()
+          .select('id, vehicle_no, city_id').eq('id', vehicleId).eq('is_active', true)
+          .maybeSingle()
         if (vData) setVehicle(vData)
       }
       setVehicleLoading(false)
     }
     load()
-  }, [profile?.phone])
+  }, [profile?.email])
 
   // ── night shift auto-detect ────────────────────────────────────
   useEffect(() => {

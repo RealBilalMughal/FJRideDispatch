@@ -5,6 +5,7 @@ import Layout from './components/Layout'
 import Login from './pages/Login'
 
 // Route pages are code-split so heavy deps stay out of the initial bundle.
+const DriverLogin    = lazy(() => import('./pages/DriverLogin'))
 const DriverOdometer = lazy(() => import('./pages/DriverOdometer'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Rides = lazy(() => import('./pages/Rides'))
@@ -29,6 +30,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/driver-login" element={<DriverLogin />} />
 
       {/* Public route — no auth needed, opened when a driver QR code is scanned */}
       <Route path="/d/:refNo" element={<DriverPublicProfile />} />

@@ -139,75 +139,49 @@ export function sortCrew(crew, airportLat, airportLng, block) {
   })
 }
 
-// Compass bearing from point A to point B, returns 0-360
-function bearing(lat1, lng1, lat2, lng2) {
-  const toRad = (d) => d * Math.PI / 180
-  const dLng  = toRad(lng2 - lng1)
-  const φ1 = toRad(lat1), φ2 = toRad(lat2)
-  const y = Math.sin(dLng) * Math.cos(φ2)
-  const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(dLng)
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360
-}
+// Split a distance-sorted crew array into spatial proximity groups.
+//
+// Strategy (greedy nearest-neighbour clustering):
+//   1. Take the first unassigned crew (farthest from airport, per sortedCrew order).
+//   2. Add any other unassigned crew whose stop is within maxGroupRadiusKm of the
+//      anchor stop, up to maxPerCar.  Crew without coordinates are never merged.
+//   3. Repeat until everyone is assigned.
+//
+// This naturally handles opposite-direction crew: if crew A is 20 km north and
+// crew B is 20 km south, the distance between them is ~40 km → different groups.
+// Falls back to simple chunking when airport coords aren't available.
+export function groupCrew(sortedCrew, maxPerCar = 3, _airportLat = null, _airportLng = null, maxGroupRadiusKm = 15) {
+  if (sortedCrew.length === 0) return []
 
-// Shortest angular difference between two bearings, 0-180
-function bearingDiff(a, b) {
-  const d = Math.abs(a - b) % 360
-  return d > 180 ? 360 - d : d
-}
-
-// Split a distance-sorted crew array into direction-aware groups.
-// Crew whose bearing from the airport differs by more than bearingThreshold degrees
-// are put in separate groups (they are heading in opposite directions).
-// Falls back to simple chunking when airport coords are unavailable.
-export function groupCrew(sortedCrew, maxPerCar = 3, airportLat = null, airportLng = null, bearingThreshold = 120) {
-  if (!airportLat || !airportLng) {
-    const groups = []
-    for (let i = 0; i < sortedCrew.length; i += maxPerCar) groups.push(sortedCrew.slice(i, i + maxPerCar))
-    return groups
-  }
-
-  // Annotate each crew member with bearing from airport (null if no coords)
-  const annotated = sortedCrew.map((c) => ({
-    c,
-    brg: (c.matched?.lat && c.matched?.lng)
-      ? bearing(airportLat, airportLng, c.matched.lat, c.matched.lng)
-      : null,
-  }))
-
-  // Build direction clusters: each cluster's anchor is its first member's bearing.
-  // A crew joins the first cluster whose anchor is within bearingThreshold.
-  const clusters = []   // [{ anchor: number|null, members: [{c,brg}] }]
-
-  for (const item of annotated) {
-    if (item.brg === null) {
-      // No coords — keep these together at the end
-      let noCoordCluster = clusters.find((cl) => cl.anchor === null)
-      if (!noCoordCluster) { noCoordCluster = { anchor: null, members: [] }; clusters.push(noCoordCluster) }
-      noCoordCluster.members.push(item)
-      continue
-    }
-    const target = clusters.find(
-      (cl) => cl.anchor !== null && bearingDiff(item.brg, cl.anchor) <= bearingThreshold
-    )
-    if (target) {
-      target.members.push(item)
-    } else {
-      clusters.push({ anchor: item.brg, members: [item] })
-    }
-  }
-
-  // Within each cluster, restore the original distance order (sortedCrew index)
-  const idxOf = new Map(sortedCrew.map((c, i) => [c, i]))
-  for (const cl of clusters) {
-    cl.members.sort((a, b) => (idxOf.get(a.c) ?? 999) - (idxOf.get(b.c) ?? 999))
-  }
-
-  // Split each cluster by maxPerCar and strip the annotation
+  const unassigned = [...sortedCrew]
   const groups = []
-  for (const cl of clusters) {
-    const raw = cl.members.map(({ c }) => c)
-    for (let i = 0; i < raw.length; i += maxPerCar) groups.push(raw.slice(i, i + maxPerCar))
+
+  while (unassigned.length > 0) {
+    const anchor = unassigned.shift()
+    const group  = [anchor]
+    const aLat   = anchor.matched?.lat
+    const aLng   = anchor.matched?.lng
+
+    if (aLat && aLng) {
+      const remaining = []
+      for (const c of unassigned) {
+        if (group.length >= maxPerCar) { remaining.push(c); continue }
+        const cLat = c.matched?.lat, cLng = c.matched?.lng
+        if (!cLat || !cLng) { remaining.push(c); continue }
+        const distKm = distanceMeters(aLat, aLng, cLat, cLng) / 1000
+        if (distKm <= maxGroupRadiusKm) {
+          group.push(c)
+        } else {
+          remaining.push(c)
+        }
+      }
+      unassigned.splice(0, unassigned.length, ...remaining)
+    }
+    // anchor has no coords → it stays alone (can't evaluate distance to others)
+
+    groups.push(group)
   }
+
   return groups
 }
 

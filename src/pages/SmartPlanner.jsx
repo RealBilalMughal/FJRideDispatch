@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useEffect } from 'react'
 import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
@@ -306,15 +306,22 @@ export default function SmartPlanner() {
   const activeCityId = cityId ?? allCities?.[0]?.id
   const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
 
-  // ── Load crew + vehicles from DB ──────────────────────────────────────────
+  // ── When topbar city changes, clear stale city cache ─────────────────────
+  useEffect(() => {
+    setCityData(null)
+  }, [activeCityId])
+
+  // ── Load crew + vehicles + full city row from DB ──────────────────────────
   const loadRoster = useCallback(async (cid) => {
     if (!cid) return
-    const [crewRes, vehicleRes] = await Promise.all([
+    const [crewRes, vehicleRes, cityRes] = await Promise.all([
       supabase.from('crew').select('id,name,contact,employee_no,stop_name,stop_lat,stop_lng,city_id').eq('city_id', cid).eq('is_active', true),
       supabase.from('vehicles').select('id,vehicle_no,city_id').eq('city_id', cid).eq('is_active', true),
+      supabase.from('cities').select('*').eq('id', cid).maybeSingle(),
     ])
-    if (crewRes.data) setRoster(crewRes.data)
+    if (crewRes.data)  setRoster(crewRes.data)
     if (vehicleRes.data) setVehicles(vehicleRes.data)
+    if (cityRes.data)  setCityData(cityRes.data)
   }, [])
 
   // ── Drawer: proceed with verified flights ────────────────────────────────
@@ -340,13 +347,13 @@ export default function SmartPlanner() {
 
     setLoading(true)
     try {
-      // Fetch city with buffers if not cached
+      // Full city row (with airport_lat/lng + buffers) is loaded by loadRoster.
+      // Only fetch again if somehow missing (e.g. manual entry path, no import).
       let city = activeCityData
-      if (!city.checkin_buffer_min) {
+      if (!city?.checkin_buffer_min) {
         const { data } = await supabase.from('cities').select('*').eq('id', activeCityId).maybeSingle()
-        if (data) city = data
+        if (data) { city = data; setCityData(data) }
       }
-      setCityData(city)
 
       const groups = generatePlan(validFlights, city, roster, vehicles)
       setGenerated(groups)
@@ -387,7 +394,18 @@ export default function SmartPlanner() {
   return (
     <div className="page sp-page">
       <div className="sp-topbar">
-        <h1 className="page-title">Smart Dispatch Planner</h1>
+        <div>
+          <h1 className="page-title">Smart Dispatch Planner</h1>
+          {activeCityData && (
+            <span className="sp-city-hint">
+              {activeCityData.name}
+              {activeCityData.airport_name ? ` · ${activeCityData.airport_name}` : ''}
+              {activeCityData.airport_lat && activeCityData.airport_lng
+                ? ` (${Number(activeCityData.airport_lat).toFixed(4)}, ${Number(activeCityData.airport_lng).toFixed(4)})`
+                : ' — no airport coordinates (set in Settings → Airport Locations)'}
+            </span>
+          )}
+        </div>
         <div className="sp-top-actions">
           <div className="sp-date-field">
             <label className="sp-date-label">Plan Date</label>
@@ -428,7 +446,7 @@ export default function SmartPlanner() {
 
             <div className="sp-start-or">or</div>
 
-            <button className="sp-start-card sp-start-card--secondary" onClick={() => { setFlights([emptyFlight()]); loadRoster(activeCityId); setStep('flights') }}>
+            <button className="sp-start-card sp-start-card--secondary" onClick={() => { setFlights([emptyFlight()]); loadRoster(activeCityId); setStep('flights') }} >
               <Plus size={28} className="sp-start-icon"/>
               <span className="sp-start-label">Enter Manually</span>
               <span className="sp-start-hint">Add flights one by one</span>

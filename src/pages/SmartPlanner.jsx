@@ -309,7 +309,7 @@ export default function SmartPlanner() {
 
   // Initialise from localStorage — read once synchronously so the first
   // render already has the right step/flights/plan (no flash of empty state).
-  const [planDate, setPlanDate]     = useState(() => loadSaved(activeCityId)?.planDate ?? pkToday)
+  const [planDate, setPlanDate]     = useState(() => loadSaved(activeCityId)?.planDate ?? pkToday())
   const [flights, setFlights]       = useState(() => loadSaved(activeCityId)?.flights ?? [])
   const [generated, setGenerated]   = useState(() => loadSaved(activeCityId)?.generated ?? null)
   const [step, setStep]             = useState(() => loadSaved(activeCityId)?.step ?? 'upload')

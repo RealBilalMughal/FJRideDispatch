@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react'
-import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText } from 'lucide-react'
+import { useState, useCallback, useMemo } from 'react'
+import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
@@ -155,6 +155,97 @@ function RideRow({ group, nth }) {
   )
 }
 
+// ── Crew Manager Modal ────────────────────────────────────────────────────────
+
+function crewKey(c) {
+  return (c.matched?.id ? `id:${c.matched.id}` : `name:${(c.name ?? '').toLowerCase().trim()}`)
+}
+
+function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
+  // Collect unique crew across all flights with their flight count
+  const uniqueCrew = useMemo(() => {
+    const map = new Map()
+    flights.forEach((f) => {
+      const matched = matchCrewRoster(f.crew, roster)
+      matched.forEach((c) => {
+        const key = crewKey(c)
+        const displayName = c.matched?.name || c.name
+        const desig = c.designation || null
+        if (!map.has(key)) {
+          map.set(key, { key, displayName, desig, matched: c.matched, flightCount: 0, flights: [] })
+        }
+        const entry = map.get(key)
+        entry.flightCount += 1
+        if (!entry.flights.includes(f.flightNo)) entry.flights.push(f.flightNo)
+      })
+    })
+    return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName))
+  }, [flights, roster])
+
+  return (
+    <>
+      <div className="sp-cm-backdrop" onClick={onClose}/>
+      <div className="sp-cm-modal">
+        <div className="sp-cm-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Users size={15}/>
+            <span className="sp-cm-title">Crew Members</span>
+            <span className="sp-cm-count">{uniqueCrew.length} unique</span>
+          </div>
+          <button className="sp-cm-close" onClick={onClose}><X size={15}/></button>
+        </div>
+
+        <div className="sp-cm-body">
+          {uniqueCrew.length === 0 ? (
+            <p className="sp-cm-empty">No crew members in current flights.</p>
+          ) : (
+            <table className="sp-cm-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Name</th>
+                  <th>Designation</th>
+                  <th>Flights</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {uniqueCrew.map((c, i) => (
+                  <tr key={c.key}>
+                    <td className="sp-cm-num">{i + 1}</td>
+                    <td>
+                      <span className={c.matched ? 'sp-cm-name' : 'sp-cm-name sp-cm-unmatched'}>
+                        {c.displayName}
+                        {!c.matched && <span className="sp-cm-badge-unmatched">unmatched</span>}
+                      </span>
+                    </td>
+                    <td>{c.desig ? <span className="sp-cm-desig">{c.desig}</span> : <span className="sp-cm-dash">—</span>}</td>
+                    <td>
+                      <span className="sp-cm-flights" title={c.flights.join(', ')}>
+                        {c.flights.slice(0, 3).join(', ')}{c.flights.length > 3 ? ` +${c.flights.length - 3}` : ''}
+                      </span>
+                    </td>
+                    <td>
+                      <button className="sp-cm-del" onClick={() => onDeleteCrew(c.key)} title={`Remove ${c.displayName} from all flights`}>
+                        <Trash2 size={13}/>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="sp-cm-footer">
+          <span className="sp-cm-hint">Deleting removes the crew member from every flight in this plan.</span>
+          <button className="btn btn-sm" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </>
+  )
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SmartPlanner() {
@@ -169,6 +260,7 @@ export default function SmartPlanner() {
   const [loading, setLoading]       = useState(false)
   const [step, setStep]             = useState('upload') // upload | flights | plan
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [crewModalOpen, setCrewModalOpen] = useState(false)
 
   const activeCityId = cityId ?? allCities?.[0]?.id
   const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
@@ -227,6 +319,18 @@ export default function SmartPlanner() {
     }
   }
 
+  // ── Delete crew from all flights ─────────────────────────────────────────
+  const deleteCrewFromAll = useCallback((key) => {
+    setFlights((prev) => prev.map((f) => {
+      const matched = matchCrewRoster(f.crew, roster)
+      const filtered = f.crew.filter((_, i) => crewKey(matched[i]) !== key)
+      return { ...f, crew: filtered }
+    }))
+    // Also clear from generated plan if it exists
+    setGenerated(null)
+    toast.success('Crew member removed from all flights')
+  }, [roster])
+
   // ── Export CSV ─────────────────────────────────────────────────────────────
   const handleExport = () => {
     if (!generated?.length) return
@@ -251,6 +355,11 @@ export default function SmartPlanner() {
           <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
             <FileText size={13}/> Import Duty Sheet
           </button>
+          {step !== 'upload' && flights.length > 0 && (
+            <button className="btn btn-sm" onClick={() => setCrewModalOpen(true)}>
+              <Users size={13}/> Crew Members
+            </button>
+          )}
           {step !== 'upload' && (
             <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null) }}>
               <RefreshCw size={13}/> New Plan
@@ -393,6 +502,15 @@ export default function SmartPlanner() {
         onClose={() => setDrawerOpen(false)}
         onProceed={handleDrawerProceed}
       />
+
+      {crewModalOpen && (
+        <CrewManagerModal
+          flights={flights}
+          roster={roster}
+          onDeleteCrew={deleteCrewFromAll}
+          onClose={() => setCrewModalOpen(false)}
+        />
+      )}
     </div>
   )
 }

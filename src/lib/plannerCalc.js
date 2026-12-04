@@ -139,11 +139,74 @@ export function sortCrew(crew, airportLat, airportLng, block) {
   })
 }
 
-// Split a sorted crew array into groups of maxPerCar
-export function groupCrew(sortedCrew, maxPerCar = 3) {
+// Compass bearing from point A to point B, returns 0-360
+function bearing(lat1, lng1, lat2, lng2) {
+  const toRad = (d) => d * Math.PI / 180
+  const dLng  = toRad(lng2 - lng1)
+  const φ1 = toRad(lat1), φ2 = toRad(lat2)
+  const y = Math.sin(dLng) * Math.cos(φ2)
+  const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(dLng)
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360
+}
+
+// Shortest angular difference between two bearings, 0-180
+function bearingDiff(a, b) {
+  const d = Math.abs(a - b) % 360
+  return d > 180 ? 360 - d : d
+}
+
+// Split a distance-sorted crew array into direction-aware groups.
+// Crew whose bearing from the airport differs by more than bearingThreshold degrees
+// are put in separate groups (they are heading in opposite directions).
+// Falls back to simple chunking when airport coords are unavailable.
+export function groupCrew(sortedCrew, maxPerCar = 3, airportLat = null, airportLng = null, bearingThreshold = 90) {
+  if (!airportLat || !airportLng) {
+    const groups = []
+    for (let i = 0; i < sortedCrew.length; i += maxPerCar) groups.push(sortedCrew.slice(i, i + maxPerCar))
+    return groups
+  }
+
+  // Annotate each crew member with bearing from airport (null if no coords)
+  const annotated = sortedCrew.map((c) => ({
+    c,
+    brg: (c.matched?.lat && c.matched?.lng)
+      ? bearing(airportLat, airportLng, c.matched.lat, c.matched.lng)
+      : null,
+  }))
+
+  // Build direction clusters: each cluster's anchor is its first member's bearing.
+  // A crew joins the first cluster whose anchor is within bearingThreshold.
+  const clusters = []   // [{ anchor: number|null, members: [{c,brg}] }]
+
+  for (const item of annotated) {
+    if (item.brg === null) {
+      // No coords — keep these together at the end
+      let noCoordCluster = clusters.find((cl) => cl.anchor === null)
+      if (!noCoordCluster) { noCoordCluster = { anchor: null, members: [] }; clusters.push(noCoordCluster) }
+      noCoordCluster.members.push(item)
+      continue
+    }
+    const target = clusters.find(
+      (cl) => cl.anchor !== null && bearingDiff(item.brg, cl.anchor) <= bearingThreshold
+    )
+    if (target) {
+      target.members.push(item)
+    } else {
+      clusters.push({ anchor: item.brg, members: [item] })
+    }
+  }
+
+  // Within each cluster, restore the original distance order (sortedCrew index)
+  const idxOf = new Map(sortedCrew.map((c, i) => [c, i]))
+  for (const cl of clusters) {
+    cl.members.sort((a, b) => (idxOf.get(a.c) ?? 999) - (idxOf.get(b.c) ?? 999))
+  }
+
+  // Split each cluster by maxPerCar and strip the annotation
   const groups = []
-  for (let i = 0; i < sortedCrew.length; i += maxPerCar) {
-    groups.push(sortedCrew.slice(i, i + maxPerCar))
+  for (const cl of clusters) {
+    const raw = cl.members.map(({ c }) => c)
+    for (let i = 0; i < raw.length; i += maxPerCar) groups.push(raw.slice(i, i + maxPerCar))
   }
   return groups
 }
@@ -444,8 +507,8 @@ export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar =
     // Sort crew for route
     const sorted = sortCrew(matchedCrew, airport.lat, airport.lng, block)
 
-    // Split into groups (1 crew per vehicle by default = individual rows)
-    const groups = groupCrew(sorted, maxPerCar)
+    // Split into direction-aware groups (crew going opposite ways never share a car)
+    const groups = groupCrew(sorted, maxPerCar, airport.lat, airport.lng)
 
     for (const crewGroup of groups) {
       if (block === 'pickup') {

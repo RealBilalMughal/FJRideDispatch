@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Building2, MapPinned, Pencil, Plus, Ruler, Satellite, Shield, Timer, Trash2, UserCheck, LayoutList } from 'lucide-react'
+import { Building2, KeyRound, MapPinned, Pencil, Plus, Ruler, Satellite, Shield, Timer, Trash2, UserCheck, LayoutList } from 'lucide-react'
+import OrsApiKeysPanel from './OrsApiKeysPanel'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/useAuth'
 import { useCity } from '../context/useCity'
@@ -30,6 +31,7 @@ const SECTIONS = [
   { key: 'rideplan', label: 'Ride Plan', icon: LayoutList },
   { key: 'buscaroinfo', label: 'BusCaro Info', icon: Building2 },
   { key: 'accountmanager', label: 'Account Manager', icon: UserCheck },
+  { key: 'orskeys', label: 'ORS API Keys', icon: KeyRound },
   // 'notify' hidden until a real WhatsApp/SMS provider is set up (see
   // Rides.jsx's NOTIFY_ENABLED) - NotificationsPanel/cities.notify_* are
   // untouched, just not reachable from this list right now.
@@ -90,6 +92,8 @@ export default function Settings() {
             <BusCaroInfoPanel />
           ) : section === 'accountmanager' ? (
             <AccountManagerPanel />
+          ) : section === 'orskeys' ? (
+            <OrsApiKeysPanel />
           ) : (
             <NotificationsPanel />
           )}

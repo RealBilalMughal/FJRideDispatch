@@ -158,3 +158,131 @@
   transition: left 0.18s;
 }
 .set-toggle-btn.on .set-toggle-knob { left: 21px; }
+
+/* ── ORS API Keys panel ───────────────────────────────────────────────── */
+
+.set-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 24px;
+  color: var(--muted);
+  text-align: center;
+}
+.set-empty-hint { font-size: 13px; max-width: 320px; }
+
+.ors-table-wrap {
+  overflow-x: auto;
+}
+
+.ors-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ors-table th {
+  text-align: left;
+  padding: 7px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt, #f9f9f9);
+  white-space: nowrap;
+}
+.ors-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.ors-table tr:last-child td { border-bottom: none; }
+.ors-table tr:hover td { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.ors-row-active td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.ors-row-active:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+
+.ors-th-id      { width: 56px; }
+.ors-th-status  { width: 96px; }
+.ors-th-usage   { width: 240px; }
+.ors-th-actions { width: 72px; }
+.ors-th-key     { min-width: 200px; }
+
+.ors-td-id  { color: var(--muted); font-size: 12px; }
+.ors-name   { font-weight: 500; color: var(--text); }
+.ors-muted  { color: var(--muted); }
+
+/* API key cell */
+.ors-key-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ors-key-code {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  color: var(--text);
+  letter-spacing: 0.02em;
+  word-break: break-all;
+}
+
+/* Inline edit inputs */
+.ors-inline-input { font-size: 13px; padding: 4px 8px; min-width: 120px; }
+.ors-key-input    { min-width: 220px; }
+
+/* Status pill */
+.ors-status-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  border: none;
+  line-height: 1.4;
+}
+.ors-status-active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.ors-status-inactive {
+  background: var(--surface-alt, #f4f4f4);
+  color: var(--muted);
+  transition: background 0.15s, color 0.15s;
+}
+.ors-status-inactive:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+
+/* Usage */
+.ors-usage {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ors-usage-limited {
+  color: #dc2626;
+  font-weight: 500;
+}
+
+/* Action icons */
+.ors-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ors-icon-btn {
+  background: none;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  transition: color 0.1s, background 0.1s;
+}
+.ors-icon-btn:hover { color: var(--text); background: var(--surface-alt, #f4f4f4); }
+.ors-icon-btn-ok:hover { color: var(--accent); }
+.ors-icon-btn-del:hover { color: #ef4444; background: #fef2f2; }

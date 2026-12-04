@@ -1,20 +1,53 @@
 // OpenRouteService - road distance / duration / geometry for a ride's route.
-// Falls back to null (the UI then shows "—" / a straight-line preview) when the
-// key is missing or the call fails.
+// Falls back to null (the UI then shows "—" / a straight-line preview) when no
+// key is available or the call fails.
+//
+// Key resolution order (both checked on first call, then cached):
+//   1. Active row in public.ors_api_keys (managed via Settings → ORS API Keys)
+//   2. VITE_ORS_API_KEY env var (legacy / local fallback)
 //
 // All ORS calls go through the `ors-route` Supabase Edge Function (server-side
-// proxy) because direct browser requests to api.openrouteservice.org are blocked
-// by CORS preflight on some networks. The function has no JWT requirement and
-// handles CORS itself.
+// proxy + key management + usage tracking + 429 auto-switch).
 
 import { supabase } from './supabase'
 
-const KEY = import.meta.env.VITE_ORS_API_KEY   // still needed to know if ORS is configured
+// ── Key availability check (cached per session) ───────────────────────────
+// true  = edge function has a key (DB or env)
+// false = definitely no key
+// null  = not yet checked
+let _orsReady = import.meta.env.VITE_ORS_API_KEY ? true : null
+let _checking = null   // in-flight Promise
 
-// Session cache: the same ordered coordinate list only ever hits ORS once per
-// page load (keyed on the coords rounded to ~1 m). Value is the in-flight
-// Promise first - so concurrent callers share one request - then the resolved
-// result. Failures are NOT cached (so a later retry can succeed).
+async function isOrsReady() {
+  if (_orsReady !== null) return _orsReady
+  if (_checking) return _checking
+  _checking = (async () => {
+    try {
+      const { count } = await supabase
+        .from('ors_api_keys')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_active', true)
+      _orsReady = (count ?? 0) > 0
+    } catch {
+      _orsReady = false
+    }
+    _checking = null
+    return _orsReady
+  })()
+  return _checking
+}
+
+// Call this after adding/switching keys in the Settings panel so the next ORS
+// call re-checks availability without a full page reload.
+export function invalidateOrsKeyCache() {
+  _orsReady = import.meta.env.VITE_ORS_API_KEY ? true : null
+  _checking = null
+  routeCache.clear()
+}
+
+// ── Route cache ───────────────────────────────────────────────────────────
+// Same ordered coordinate list only ever hits ORS once per page load.
+// In-flight requests are shared; failures are NOT cached (allow retry).
 const routeCache = new Map()
 const coordKey = (coords) => coords.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join(';')
 
@@ -52,7 +85,8 @@ export async function routeInfo(coords) {
   const clean = (coords || []).filter(
     (c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]),
   )
-  if (!KEY || clean.length < 2) return null
+  if (clean.length < 2) return null
+  if (!(await isOrsReady())) return null
   const key = coordKey(clean)
   if (routeCache.has(key)) return routeCache.get(key)
   const p = fetchRoute(clean)
@@ -69,7 +103,7 @@ export async function routeInfo(coords) {
 // Returns the reordered array of crew ids, or null (unchanged / can't optimise).
 export async function optimizeCrewOrder(block, crewCoords, airport) {
   const cc = (crewCoords || []).filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng))
-  if (!KEY || cc.length < 3 || !Number.isFinite(airport?.lat)) return null
+  if (!(await isOrsReady()) || cc.length < 3 || !Number.isFinite(airport?.lat)) return null
   if (block !== 'pickup' && block !== 'dropoff') return null
   const vehicle = { id: 1, profile: 'driving-car' }
   if (block === 'pickup') vehicle.end = [airport.lng, airport.lat]

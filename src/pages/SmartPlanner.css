@@ -676,6 +676,95 @@
   background: #fef2f2;
 }
 
+/* Toolbar (search + select all) */
+.sp-cm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.sp-cm-search-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.sp-cm-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.sp-cm-search {
+  width: 100%;
+  padding: 6px 28px 6px 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.1s;
+}
+
+.sp-cm-search:focus { border-color: var(--accent); }
+
+.sp-cm-search-clear {
+  position: absolute;
+  right: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 3px;
+}
+
+.sp-cm-search-clear:hover { color: var(--text); }
+
+.sp-cm-sel-actions { flex-shrink: 0; }
+
+.sp-cm-sel-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.1s, color 0.1s;
+}
+
+.sp-cm-sel-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sp-cm-sel-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Checkbox column */
+.sp-cm-th-chk {
+  width: 36px;
+  text-align: center;
+  padding: 0 4px !important;
+}
+
+/* Selected row highlight */
+.sp-cm-row-sel td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.sp-cm-row-sel:hover td { background: color-mix(in srgb, var(--accent) 10%, transparent) !important; }
+
 .sp-cm-footer {
   display: flex;
   align-items: center;
@@ -689,4 +778,18 @@
 .sp-cm-hint {
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Bulk delete button */
+.sp-cm-del-sel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #ef4444 !important;
+  border-color: #fca5a5 !important;
+}
+
+.sp-cm-del-sel:hover {
+  background: #fef2f2 !important;
+  border-color: #ef4444 !important;
 }

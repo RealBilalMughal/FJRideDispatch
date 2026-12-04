@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
-import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin } from 'lucide-react'
+import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
@@ -203,7 +203,10 @@ function crewKey(c) {
 }
 
 function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
-  // Collect unique crew across all flights with their flight count
+  const [search,   setSearch]   = useState('')
+  const [selected, setSelected] = useState(new Set()) // Set of keys
+
+  // Collect unique crew across all flights
   const uniqueCrew = useMemo(() => {
     const map = new Map()
     flights.forEach((f) => {
@@ -213,20 +216,47 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
         const displayName = c.matched?.name || c.name
         const desig = c.designation || null
         if (!map.has(key)) {
-          map.set(key, { key, displayName, desig, matched: c.matched, flightCount: 0, flights: [] })
+          map.set(key, { key, displayName, desig, matched: c.matched, flights: [] })
         }
         const entry = map.get(key)
-        entry.flightCount += 1
         if (!entry.flights.includes(f.flightNo)) entry.flights.push(f.flightNo)
       })
     })
     return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName))
   }, [flights, roster])
 
+  // Case-insensitive partial match on display name
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return uniqueCrew
+    return uniqueCrew.filter((c) => c.displayName.toLowerCase().includes(q))
+  }, [uniqueCrew, search])
+
+  const allFilteredSelected = filtered.length > 0 && filtered.every((c) => selected.has(c.key))
+  const someSelected = selected.size > 0
+
+  const toggleOne = (key) =>
+    setSelected((prev) => { const s = new Set(prev); s.has(key) ? s.delete(key) : s.add(key); return s })
+
+  const selectAll = () => setSelected((prev) => { const s = new Set(prev); filtered.forEach((c) => s.add(c.key)); return s })
+  const deselectAll = () => setSelected((prev) => { const s = new Set(prev); filtered.forEach((c) => s.delete(c.key)); return s })
+
+  const handleBulkDelete = () => {
+    onDeleteCrew([...selected])
+    setSelected(new Set())
+  }
+
+  const handleSingleDelete = (key) => {
+    onDeleteCrew([key])
+    setSelected((prev) => { const s = new Set(prev); s.delete(key); return s })
+  }
+
   return (
     <>
       <div className="sp-cm-backdrop" onClick={onClose}/>
       <div className="sp-cm-modal">
+
+        {/* Header */}
         <div className="sp-cm-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Users size={15}/>
@@ -236,23 +266,56 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
           <button className="sp-cm-close" onClick={onClose}><X size={15}/></button>
         </div>
 
+        {/* Search + select controls */}
+        <div className="sp-cm-toolbar">
+          <div className="sp-cm-search-wrap">
+            <Search size={13} className="sp-cm-search-icon"/>
+            <input
+              className="sp-cm-search"
+              placeholder="Search by name…"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setSelected(new Set()) }}
+              autoFocus
+            />
+            {search && <button className="sp-cm-search-clear" onClick={() => { setSearch(''); setSelected(new Set()) }}><X size={11}/></button>}
+          </div>
+          <div className="sp-cm-sel-actions">
+            <button className="sp-cm-sel-btn" onClick={allFilteredSelected ? deselectAll : selectAll} disabled={filtered.length === 0}>
+              {allFilteredSelected ? 'Deselect All' : 'Select All'}
+              {filtered.length > 0 && ` (${filtered.length})`}
+            </button>
+          </div>
+        </div>
+
+        {/* Table */}
         <div className="sp-cm-body">
-          {uniqueCrew.length === 0 ? (
-            <p className="sp-cm-empty">No crew members in current flights.</p>
+          {filtered.length === 0 ? (
+            <p className="sp-cm-empty">{uniqueCrew.length === 0 ? 'No crew members in current flights.' : `No results for "${search}"`}</p>
           ) : (
             <table className="sp-cm-table">
               <thead>
                 <tr>
+                  <th className="sp-cm-th-chk">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={allFilteredSelected ? deselectAll : selectAll}
+                      title="Select / deselect all visible"
+                    />
+                  </th>
                   <th>#</th>
                   <th>Name</th>
-                  <th>Designation</th>
+                  <th>Desig.</th>
                   <th>Flights</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {uniqueCrew.map((c, i) => (
-                  <tr key={c.key}>
+                {filtered.map((c, i) => (
+                  <tr key={c.key} className={selected.has(c.key) ? 'sp-cm-row-sel' : ''} onClick={() => toggleOne(c.key)} style={{ cursor: 'pointer' }}>
+                    <td className="sp-cm-th-chk" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={selected.has(c.key)} onChange={() => toggleOne(c.key)}/>
+                    </td>
                     <td className="sp-cm-num">{i + 1}</td>
                     <td>
                       <span className={c.matched ? 'sp-cm-name' : 'sp-cm-name sp-cm-unmatched'}>
@@ -266,8 +329,8 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
                         {c.flights.slice(0, 3).join(', ')}{c.flights.length > 3 ? ` +${c.flights.length - 3}` : ''}
                       </span>
                     </td>
-                    <td>
-                      <button className="sp-cm-del" onClick={() => onDeleteCrew(c.key)} title={`Remove ${c.displayName} from all flights`}>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <button className="sp-cm-del" onClick={() => handleSingleDelete(c.key)} title={`Remove ${c.displayName} from all flights`}>
                         <Trash2 size={13}/>
                       </button>
                     </td>
@@ -278,8 +341,15 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
           )}
         </div>
 
+        {/* Footer */}
         <div className="sp-cm-footer">
-          <span className="sp-cm-hint">Deleting removes the crew member from every flight in this plan.</span>
+          {someSelected ? (
+            <button className="btn btn-sm sp-cm-del-sel" onClick={handleBulkDelete}>
+              <Trash2 size={13}/> Delete Selected ({selected.size})
+            </button>
+          ) : (
+            <span className="sp-cm-hint">Select crew members to delete them from all flights.</span>
+          )}
           <button className="btn btn-sm" onClick={onClose}>Close</button>
         </div>
       </div>
@@ -407,15 +477,15 @@ export default function SmartPlanner() {
   }
 
   // ── Delete crew from all flights ─────────────────────────────────────────
-  const deleteCrewFromAll = useCallback((key) => {
+  const deleteCrewFromAll = useCallback((keys) => {
+    const keySet = new Set(Array.isArray(keys) ? keys : [keys])
     setFlights((prev) => prev.map((f) => {
       const matched = matchCrewRoster(f.crew, roster)
-      const filtered = f.crew.filter((_, i) => crewKey(matched[i]) !== key)
+      const filtered = f.crew.filter((_, i) => !keySet.has(crewKey(matched[i])))
       return { ...f, crew: filtered }
     }))
-    // Also clear from generated plan if it exists
     setGenerated(null)
-    toast.success('Crew member removed from all flights')
+    toast.success(keySet.size === 1 ? 'Crew member removed from all flights' : `${keySet.size} crew members removed from all flights`)
   }, [roster])
 
   // ── Export CSV ─────────────────────────────────────────────────────────────

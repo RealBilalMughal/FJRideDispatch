@@ -192,6 +192,11 @@
   flex-shrink: 0;
 }
 
+.pid-intl-note {
+  color: #d97706;
+  font-size: 12px;
+}
+
 .pid-link {
   background: none;
   border: none;

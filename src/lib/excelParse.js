@@ -114,6 +114,18 @@ function parseCrewCell(cell) {
   return { name, designation, empNo }
 }
 
+// ── International crew detection ──────────────────────────────────────────────
+
+// Fly Jinnah employee number scheme:
+//   Local / Pakistani crew  → emp# starts with '1'  (e.g. 105945, 110200)
+//   International / expat crew → emp# starts with '3'  (e.g. 311502, 311393)
+// International crew are expats based at hotels / the airport; they don't
+// need ground transport, so we exclude them from the plan by default.
+function isInternational(empNo) {
+  if (!empNo) return false
+  return String(empNo).trimStart().startsWith('3')
+}
+
 // ── Main entry point ──────────────────────────────────────────────────────────
 
 // Parse an .xlsx duty sheet file (Fly Jinnah / Aeroline format).
@@ -130,7 +142,7 @@ function parseCrewCell(cell) {
 // A row is a flight header if col 0 is non-null.
 // A row is a crew sub-row if col 0 is null but col 6 is non-null.
 //
-// Returns { flights, rawLines } — same shape as dutyParse.js
+// Returns { flights, rawLines, skippedInternational }
 export async function parseExcelDutySheet(file) {
   const buf = await file.arrayBuffer()
   const wb = XLSX.read(buf, { type: 'array' })
@@ -139,6 +151,7 @@ export async function parseExcelDutySheet(file) {
 
   const flights = []
   let current = null
+  let skippedInternational = 0
 
   // Row 0 is the header row — skip it, start from row 1
   for (let ri = 1; ri < allRows.length; ri++) {
@@ -171,15 +184,22 @@ export async function parseExcelDutySheet(file) {
     if (crewCell != null && current) {
       const entry = parseCrewCell(crewCell)
       if (entry) {
-        current.crew.push({ ...entry, phone: null })
+        if (isInternational(entry.empNo)) {
+          skippedInternational++
+        } else {
+          current.crew.push({ ...entry, phone: null })
+        }
       }
     }
   }
+
+  // Remove flight rows where all crew were international (no local crew left)
+  const filteredFlights = flights.filter((f) => f.crew.length > 0)
 
   // rawLines: flat representation for the debug panel
   const rawLines = allRows.slice(1).map((r) =>
     (r || []).map((c) => (c != null ? String(c) : '')).filter(Boolean)
   )
 
-  return { flights, rawLines }
+  return { flights: filteredFlights, rawLines, skippedInternational }
 }

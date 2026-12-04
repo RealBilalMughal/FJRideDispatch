@@ -21,17 +21,19 @@ function Cell({ value, onChange, type = 'text', placeholder, className = '' }) {
 // ── Main drawer ───────────────────────────────────────────────────────────────
 
 export default function PdfImportDrawer({ open, onClose, onProceed }) {
-  const [step, setStep]         = useState('upload')   // 'upload' | 'sheet'
-  const [parsing, setParsing]   = useState(false)
-  const [rows, setRows]         = useState([])
-  const [rawLines, setRawLines] = useState([])
-  const [error, setError]       = useState(null)
-  const [showRaw, setShowRaw]   = useState(false)
-  const fileRef               = useRef()
+  const [step, setStep]                   = useState('upload')   // 'upload' | 'sheet'
+  const [parsing, setParsing]             = useState(false)
+  const [rows, setRows]                   = useState([])
+  const [rawLines, setRawLines]           = useState([])
+  const [error, setError]                 = useState(null)
+  const [showRaw, setShowRaw]             = useState(false)
+  const [skippedIntl, setSkippedIntl]     = useState(0)
+  const fileRef                           = useRef()
 
   const reset = () => {
     setStep('upload')
     setRows([])
+    setSkippedIntl(0)
     setRawLines([])
     setError(null)
     setParsing(false)
@@ -52,10 +54,12 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
     setError(null)
     setParsing(true)
     try {
-      const { flights, rawLines: rl } = isExcel
+      const result = isExcel
         ? await parseExcelDutySheet(file)
         : await parseDutySheet(file)
+      const { flights, rawLines: rl } = result
       setRawLines(rl)
+      setSkippedIntl(result.skippedInternational ?? 0)
       if (!flights.length) {
         setError('No flight rows detected. You can add rows manually below.')
         setRows([mkRow()])
@@ -161,7 +165,12 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
               )}
 
               <div className="pid-sheet-info">
-                <span>{rows.length} row{rows.length !== 1 ? 's' : ''} extracted — verify and edit before proceeding.</span>
+                <span>
+                  {rows.length} row{rows.length !== 1 ? 's' : ''} extracted — verify and edit before proceeding.
+                  {skippedIntl > 0 && (
+                    <span className="pid-intl-note"> · {skippedIntl} international crew excluded (emp# 3xxxxx)</span>
+                  )}
+                </span>
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <button className="pid-link" onClick={() => setShowRaw((s) => !s)} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                     {showRaw ? <ChevronUp size={12}/> : <ChevronDown size={12}/>} Raw text

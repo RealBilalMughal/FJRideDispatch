@@ -87,8 +87,11 @@ export default function OrsApiKeysPanel() {
 
   // ── Activate ──────────────────────────────────────────────────────────
   const setActive = async (id) => {
-    const { error } = await supabase.rpc('ors_key_set_active', { key_id: id })
-    if (error) { toast.error('Failed to update status'); return }
+    const { error: e1 } = await supabase
+      .from('ors_api_keys').update({ is_active: false }).neq('id', id)
+    const { error: e2 } = await supabase
+      .from('ors_api_keys').update({ is_active: true }).eq('id', id)
+    if (e1 || e2) { toast.error('Failed to update status'); return }
     toast.success('Key activated')
     invalidateOrsKeyCache()
     load()

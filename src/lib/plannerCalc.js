@@ -159,7 +159,7 @@ function bearingDiff(a, b) {
 // Crew whose bearing from the airport differs by more than bearingThreshold degrees
 // are put in separate groups (they are heading in opposite directions).
 // Falls back to simple chunking when airport coords are unavailable.
-export function groupCrew(sortedCrew, maxPerCar = 3, airportLat = null, airportLng = null, bearingThreshold = 90) {
+export function groupCrew(sortedCrew, maxPerCar = 3, airportLat = null, airportLng = null, bearingThreshold = 120) {
   if (!airportLat || !airportLng) {
     const groups = []
     for (let i = 0; i < sortedCrew.length; i += maxPerCar) groups.push(sortedCrew.slice(i, i + maxPerCar))

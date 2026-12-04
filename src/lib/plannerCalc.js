@@ -139,19 +139,55 @@ export function sortCrew(crew, airportLat, airportLng, block) {
   })
 }
 
+// Estimate total route travel time (minutes) for a crew group.
+// pickup:  crew[0] → crew[1] → … → airport
+// dropoff: airport → crew[0] → crew[1] → … → crew[n]
+// Includes crewWaitBuf at every intermediate crew stop.
+function groupRouteMin(crewGroup, airport, block, crewWaitBuf) {
+  const pts = crewGroup.map((c) => c.matched ?? null)
+  const aptPt = airport?.lat ? airport : null
+
+  const ordered = block === 'pickup'
+    ? [...pts, aptPt]
+    : [aptPt, ...pts]
+
+  let mins = 0
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const p = ordered[i], q = ordered[i + 1]
+    if (p?.lat && q?.lat) {
+      mins += travelMin(p.lat, p.lng, q.lat, q.lng)
+    } else {
+      mins += 20  // unknown coords: assume 20 min
+    }
+  }
+  // Crew wait at every intermediate crew stop (not at the airport end)
+  const intermediateStops = block === 'pickup'
+    ? crewGroup.length - 1    // all crew stops except the last one before airport
+    : crewGroup.length - 1    // all crew stops except the first after airport
+  if (intermediateStops > 0) mins += intermediateStops * crewWaitBuf
+  return mins
+}
+
 // Split a distance-sorted crew array into spatial proximity groups.
 //
-// Strategy (greedy nearest-neighbour clustering):
-//   1. Take the first unassigned crew (farthest from airport, per sortedCrew order).
-//   2. Add any other unassigned crew whose stop is within maxGroupRadiusKm of the
-//      anchor stop, up to maxPerCar.  Crew without coordinates are never merged.
-//   3. Repeat until everyone is assigned.
+// Two constraints must BOTH pass for a crew member to join a group:
+//   1. Stop is within maxGroupRadiusKm of the anchor stop (direction filter).
+//   2. Adding the crew keeps total route travel time ≤ maxTravelMin (default 70 min).
 //
-// This naturally handles opposite-direction crew: if crew A is 20 km north and
-// crew B is 20 km south, the distance between them is ~40 km → different groups.
-// Falls back to simple chunking when airport coords aren't available.
-export function groupCrew(sortedCrew, maxPerCar = 3, _airportLat = null, _airportLng = null, maxGroupRadiusKm = 15) {
+// Falls back to simple chunking when airport coords are unavailable.
+export function groupCrew(
+  sortedCrew,
+  maxPerCar       = 3,
+  airportLat      = null,
+  airportLng      = null,
+  maxGroupRadiusKm = 15,
+  block           = 'pickup',
+  crewWaitBuf     = 5,
+  maxTravelMin    = 70,
+) {
   if (sortedCrew.length === 0) return []
+
+  const airport = (airportLat && airportLng) ? { lat: airportLat, lng: airportLng } : null
 
   const unassigned = [...sortedCrew]
   const groups = []
@@ -168,16 +204,22 @@ export function groupCrew(sortedCrew, maxPerCar = 3, _airportLat = null, _airpor
         if (group.length >= maxPerCar) { remaining.push(c); continue }
         const cLat = c.matched?.lat, cLng = c.matched?.lng
         if (!cLat || !cLng) { remaining.push(c); continue }
-        const distKm = distanceMeters(aLat, aLng, cLat, cLng) / 1000
-        if (distKm <= maxGroupRadiusKm) {
-          group.push(c)
-        } else {
-          remaining.push(c)
-        }
+
+        // ① Distance check
+        const distKmVal = distanceMeters(aLat, aLng, cLat, cLng) / 1000
+        if (distKmVal > maxGroupRadiusKm) { remaining.push(c); continue }
+
+        // ② Travel-time check — would adding c keep the route ≤ maxTravelMin?
+        const tentative = [...group, c]
+        const mins = airport
+          ? groupRouteMin(tentative, airport, block, crewWaitBuf)
+          : 0   // no airport coords: skip time check
+        if (airport && mins > maxTravelMin) { remaining.push(c); continue }
+
+        group.push(c)
       }
       unassigned.splice(0, unassigned.length, ...remaining)
     }
-    // anchor has no coords → it stays alone (can't evaluate distance to others)
 
     groups.push(group)
   }
@@ -481,8 +523,8 @@ export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar =
     // Sort crew for route
     const sorted = sortCrew(matchedCrew, airport.lat, airport.lng, block)
 
-    // Split into direction-aware groups (crew going opposite ways never share a car)
-    const groups = groupCrew(sorted, maxPerCar, airport.lat, airport.lng)
+    // Group by proximity + travel-time cap (≤70 min route per vehicle)
+    const groups = groupCrew(sorted, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait)
 
     for (const crewGroup of groups) {
       if (block === 'pickup') {

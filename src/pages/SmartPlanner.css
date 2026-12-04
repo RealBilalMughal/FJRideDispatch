@@ -449,6 +449,23 @@
 .block-deadhead  { background: #fef9c3; color: #ca8a04; }
 .block-rl        { background: #f3e8ff; color: #9333ea; }
 
+/* ── ETD/ETA (LOC) cell ─────────────────────────────────────────────────── */
+
+.sp-etdeta {
+  white-space: nowrap;
+}
+
+.sp-etdeta-label {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
 /* ── Note ──────────────────────────────────────────────────────────────── */
 
 .sp-note {

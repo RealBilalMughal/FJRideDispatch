@@ -9,6 +9,7 @@ import {
   exportPlanCsv,
   getBuffers,
   matchCrewRoster,
+  detectBlock,
 } from '../lib/plannerCalc'
 import { downloadCsv } from '../lib/csv'
 import { pkToday } from '../lib/time'
@@ -35,7 +36,7 @@ function CrewTag({ name, matched, onRemove }) {
 
 // ── Flight edit row ───────────────────────────────────────────────────────────
 
-function FlightRow({ flight, roster, onChange, onRemove, idx }) {
+function FlightRow({ flight, roster, onChange, onRemove, idx, cityAptCode }) {
   const [crewInput, setCrewInput] = useState('')
 
   const update = (field, val) => onChange({ ...flight, [field]: val })
@@ -54,6 +55,7 @@ function FlightRow({ flight, roster, onChange, onRemove, idx }) {
   }
 
   const matched = matchCrewRoster(flight.crew, roster)
+  const block = detectBlock(flight.from, flight.to, cityAptCode ? { airport_name: cityAptCode } : null)
 
   return (
     <tr className="sp-flight-row">
@@ -72,13 +74,14 @@ function FlightRow({ flight, roster, onChange, onRemove, idx }) {
       <td>
         <input className="sp-cell-input sp-code" value={flight.to} onChange={(e) => update('to', e.target.value.toUpperCase())} placeholder="KHI" maxLength={3}/>
       </td>
+      <td><BlockBadge type={block}/></td>
       <td>
         <input className="sp-cell-input sp-time" value={flight.etdLoc} onChange={(e) => update('etdLoc', e.target.value)} placeholder="HH:MM" type="time"/>
-        <span className="sp-time-hint">{flight.from?.toUpperCase() === 'LHE' ? '← use this' : ''}</span>
+        {block === 'pickup' && <span className="sp-time-hint">↑ check-in anchor</span>}
       </td>
       <td>
         <input className="sp-cell-input sp-time" value={flight.etaLoc} onChange={(e) => update('etaLoc', e.target.value)} placeholder="HH:MM" type="time"/>
-        <span className="sp-time-hint">{flight.from?.toUpperCase() !== 'LHE' && flight.to?.toUpperCase() === 'LHE' ? '← use this' : ''}</span>
+        {block === 'dropoff' && <span className="sp-time-hint">↑ check-out anchor</span>}
       </td>
       <td className="sp-crew-cell">
         <div className="sp-crew-tags">
@@ -125,6 +128,10 @@ function RideRow({ group, nth }) {
         <td><BlockBadge type={group.block}/></td>
         <td className="sp-mono">{group.flightNo}</td>
         <td className="sp-mono">{group.from} → {group.to}</td>
+        <td className="sp-mono sp-etdeta">
+          <span className="sp-etdeta-label">{group.block === 'pickup' ? 'ETD' : 'ETA'}</span>
+          {group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')}
+        </td>
         <td>{group.crew.map((c) => (c.matched?.name || c.name)).join(', ')}</td>
         <td className="sp-mono">{group.ride?.startTime ?? '—'}</td>
         <td className="sp-mono">{group.ride?.endTime ?? '—'}</td>
@@ -287,7 +294,7 @@ export default function SmartPlanner() {
             <h2 className="sp-section-title">Flights <span className="sp-count">({flights.length})</span></h2>
             <div className="sp-section-actions">
               <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
-                <FileText size={13}/> Re-import PDF
+                <FileText size={13}/> Re-import
               </button>
               <button className="btn btn-sm" onClick={() => setFlights((f) => [...f, emptyFlight()])}>
                 <Plus size={13}/> Add Row
@@ -303,8 +310,9 @@ export default function SmartPlanner() {
                   <th>Flight No</th>
                   <th>From</th>
                   <th>To</th>
-                  <th>ETD (LOC) <span className="sp-th-hint">for FROM=LHE</span></th>
-                  <th>ETA (LOC) <span className="sp-th-hint">for TO=LHE</span></th>
+                  <th>Block</th>
+                  <th>ETD (LOC) <span className="sp-th-hint">departure</span></th>
+                  <th>ETA (LOC) <span className="sp-th-hint">arrival</span></th>
                   <th>Crew</th>
                   <th/>
                 </tr>
@@ -316,6 +324,7 @@ export default function SmartPlanner() {
                     flight={f}
                     idx={i}
                     roster={roster}
+                    cityAptCode={activeCityData?.airport_name?.slice(0, 3).toUpperCase() ?? ''}
                     onChange={(updated) => setFlights((prev) => prev.map((r) => r.id === f.id ? updated : r))}
                     onRemove={() => setFlights((prev) => prev.filter((r) => r.id !== f.id))}
                   />
@@ -358,6 +367,7 @@ export default function SmartPlanner() {
                   <th>Block</th>
                   <th>Flight</th>
                   <th>Route</th>
+                  <th>ETD/ETA (LOC)</th>
                   <th>Crew</th>
                   <th>Start</th>
                   <th>End</th>

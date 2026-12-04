@@ -47,6 +47,35 @@ export function distKm(lat1, lng1, lat2, lng2) {
   return Math.round((dist / 1000) * ROAD_FACTOR * 10) / 10
 }
 
+// ── Pakistan airport IATA codes ───────────────────────────────────────────────
+
+const PAK_AIRPORTS = new Set([
+  'LHE','KHI','ISB','LYP','UET','PEW','MUX','SKT','GWD','RYK',
+  'BHV','DDU','SWN','WNS','QML','SBQ','REQ','PSI','MFG','CHB',
+])
+
+// Determine block type from FROM/TO airport codes.
+// cityData optional: checks city's own airport code first (most specific),
+// then falls back to the Pakistan airport set.
+export function detectBlock(from, to, cityData) {
+  const f = from?.trim().toUpperCase()
+  const t = to?.trim().toUpperCase()
+  if (!f && !t) return 'pickup'
+
+  // Check city's own airport first
+  if (cityData?.airport_name) {
+    const cityCode = cityData.airport_name.trim().slice(0, 3).toUpperCase()
+    if (f === cityCode) return 'pickup'
+    if (t === cityCode) return 'dropoff'
+  }
+
+  // Fallback: Pakistan airport set
+  if (f && PAK_AIRPORTS.has(f)) return 'pickup'
+  if (t && PAK_AIRPORTS.has(t)) return 'dropoff'
+
+  return 'pickup'
+}
+
 // ── Crew helpers ──────────────────────────────────────────────────────────────
 
 // Normalize DB crew row: expose stop_lat/stop_lng as lat/lng so calc functions
@@ -398,8 +427,7 @@ export function generatePlan(flights, cityData, roster, vehiclePool) {
   const rideGroups = []
 
   for (const flight of flights) {
-    const isLheDeparture = flight.from?.toUpperCase() === 'LHE'
-    const block = isLheDeparture ? 'pickup' : 'dropoff'
+    const block = detectBlock(flight.from, flight.to, cityData)
 
     // Match crew against roster
     const matchedCrew = matchCrewRoster(flight.crew, roster)

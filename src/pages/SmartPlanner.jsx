@@ -622,10 +622,15 @@ export default function SmartPlanner() {
       }
 
       const groups = generatePlan(validFlights, city, roster, vehicles)
-      // Sort by flight time ascending (ETD for pickup, ETA for dropoff) → 00:00 … 23:59
+      // Sort by flight time (ETD for pickup, ETA for dropoff).
+      // Treat 00:00–05:59 as "after midnight" (add 1440 min) so night flights
+      // (22:00–23:59) appear before after-midnight arrivals (00:30, 01:00 etc.)
+      // rather than the alphabetically-correct but operationally-wrong 00:00 → 23:59.
+      const DUTY_START = 6 * 60  // 06:00 — anything earlier wraps to next day
+      const sortMin = (t) => { const m = parseTimeMin(t); return m == null ? 9999 : m < DUTY_START ? m + 1440 : m }
       groups.sort((a, b) => {
-        const tA = parseTimeMin(a.block === 'pickup' ? a.etdLoc : a.etaLoc) ?? 9999
-        const tB = parseTimeMin(b.block === 'pickup' ? b.etdLoc : b.etaLoc) ?? 9999
+        const tA = sortMin(a.block === 'pickup' ? a.etdLoc : a.etaLoc)
+        const tB = sortMin(b.block === 'pickup' ? b.etdLoc : b.etaLoc)
         return tA - tB
       })
       setGenerated(groups)

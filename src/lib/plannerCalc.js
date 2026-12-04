@@ -416,7 +416,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
 // roster: DB crew array (for coordinate lookup)
 // vehiclePool: DB vehicles (for name suggestions)
 // Returns rideGroups[]
-export function generatePlan(flights, cityData, roster, vehiclePool) {
+export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 1) {
   const buffers = getBuffers(cityData)
   const airport = {
     lat: cityData.airport_lat,
@@ -435,8 +435,8 @@ export function generatePlan(flights, cityData, roster, vehiclePool) {
     // Sort crew for route
     const sorted = sortCrew(matchedCrew, airport.lat, airport.lng, block)
 
-    // Split into groups (max 3)
-    const groups = groupCrew(sorted, 3)
+    // Split into groups (1 crew per vehicle by default = individual rows)
+    const groups = groupCrew(sorted, maxPerCar)
 
     for (const crewGroup of groups) {
       if (block === 'pickup') {

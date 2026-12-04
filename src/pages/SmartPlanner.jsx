@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
-import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin, Search } from 'lucide-react'
+import { Upload, Trash2, Plus, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
@@ -140,60 +140,129 @@ function buildGmapsUrl(group, cityData) {
 
 // ── Generated ride table ──────────────────────────────────────────────────────
 
-function RideRow({ group, nth, cityData }) {
-  const [open, setOpen] = useState(false)
+// Each group produces flat rows: deadhead+pickup or dropoff+returnleg
+// Returns array of <tr> elements (no expand/collapse needed)
+function RideRows({ group, rowStart, cityData }) {
+  const mapsUrl = buildGmapsUrl(group, cityData)
+  const crewNames = group.crew.map((c) => c.matched?.name || c.name).join(', ')
+  const flightNo  = group.flightNo
+  const vehicle   = group.vehicle ?? '—'
+  const etdeta    = group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')
+  const etdetalbl = group.block === 'pickup' ? 'ETD' : 'ETA'
+  const crewCount = group.crew.length
+
+  const firstCrew = group.crew[0]
+  const lastCrew  = group.crew[group.crew.length - 1]
 
   const rows = []
+  let seq = rowStart
+
   if (group.block === 'pickup') {
-    if (group.deadhead) rows.push({ block: 'deadhead', t: group.deadhead })
-    rows.push({ block: 'pickup', t: group.ride })
-  } else {
-    rows.push({ block: 'dropoff', t: group.ride })
-    if (group.returnLeg) rows.push({ block: 'return_leg', t: group.returnLeg })
-  }
-
-  const mapsUrl = buildGmapsUrl(group, cityData)
-
-  return (
-    <>
-      <tr className="sp-ride-row" onClick={() => setOpen((o) => !o)}>
-        <td className="sp-num">{nth}</td>
-        <td><BlockBadge type={group.block}/></td>
-        <td className="sp-mono">{group.flightNo}</td>
-        <td className="sp-mono">{group.from} → {group.to}</td>
+    // ── Deadhead row (Airport → first crew stop) ───────────────────────────
+    if (group.deadhead) {
+      const dhStop = firstCrew?.matched?.stop_name || firstCrew?.matched?.name || firstCrew?.name || '—'
+      const dhRoute = `${group.airportName} → ${dhStop}`
+      rows.push(
+        <tr key={`dh-${seq}`} className="sp-ride-row sp-ride-row--sub">
+          <td className="sp-num">{seq++}</td>
+          <td><BlockBadge type="deadhead"/></td>
+          <td className="sp-mono">{flightNo}</td>
+          <td className="sp-mono sp-muted">{dhRoute}</td>
+          <td className="sp-mono sp-etdeta">
+            <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
+          </td>
+          <td className="sp-muted">{crewNames}</td>
+          <td className="sp-mono">{group.deadhead.startTime ?? '—'}</td>
+          <td className="sp-mono">{group.deadhead.endTime ?? '—'}</td>
+          <td className="sp-mono">{group.deadhead.distanceKm ?? '—'}</td>
+          <td className="sp-vehicle">{vehicle}</td>
+          <td/>
+        </tr>
+      )
+    }
+    // ── Pickup row ─────────────────────────────────────────────────────────
+    const pickupRoute = `${firstCrew?.matched?.stop_name || firstCrew?.name || '—'} → ${group.airportName}`
+    rows.push(
+      <tr key={`pk-${seq}`} className="sp-ride-row">
+        <td className="sp-num">{seq++}</td>
+        <td><BlockBadge type="pickup"/></td>
+        <td className="sp-mono">{flightNo}</td>
+        <td className="sp-mono">{pickupRoute}</td>
         <td className="sp-mono sp-etdeta">
-          <span className="sp-etdeta-label">{group.block === 'pickup' ? 'ETD' : 'ETA'}</span>
-          {group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')}
+          <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
         </td>
-        <td>{group.crew.map((c) => (c.matched?.name || c.name)).join(', ')}</td>
+        <td>
+          <span className="sp-crew-line">{crewNames}</span>
+          <span className="sp-crew-count-badge">{crewCount}</span>
+        </td>
         <td className="sp-mono">{group.ride?.startTime ?? '—'}</td>
         <td className="sp-mono">{group.ride?.endTime ?? '—'}</td>
         <td className="sp-mono">{group.ride?.distanceKm ?? '—'}</td>
-        <td className="sp-vehicle">{group.vehicle ?? '—'}</td>
+        <td className="sp-vehicle">{vehicle}</td>
         <td>
-          <div className="sp-plan-actions" onClick={(e) => e.stopPropagation()}>
-            {mapsUrl && (
-              <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
-                <MapPin size={14}/>
-              </a>
-            )}
-            <span className="sp-expand-btn">{open ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}</span>
-          </div>
+          {mapsUrl && (
+            <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+              <MapPin size={14}/>
+            </a>
+          )}
         </td>
       </tr>
-      {open && rows.map(({ block, t }, i) => (
-        <tr key={i} className="sp-ride-sub">
+    )
+
+  } else {
+    // ── Dropoff row ────────────────────────────────────────────────────────
+    const dropRoute = `${group.airportName} → ${lastCrew?.matched?.stop_name || lastCrew?.name || '—'}`
+    rows.push(
+      <tr key={`do-${seq}`} className="sp-ride-row">
+        <td className="sp-num">{seq++}</td>
+        <td><BlockBadge type="dropoff"/></td>
+        <td className="sp-mono">{flightNo}</td>
+        <td className="sp-mono">{dropRoute}</td>
+        <td className="sp-mono sp-etdeta">
+          <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
+        </td>
+        <td>
+          <span className="sp-crew-line">{crewNames}</span>
+          <span className="sp-crew-count-badge">{crewCount}</span>
+        </td>
+        <td className="sp-mono">{group.ride?.startTime ?? '—'}</td>
+        <td className="sp-mono">{group.ride?.endTime ?? '—'}</td>
+        <td className="sp-mono">{group.ride?.distanceKm ?? '—'}</td>
+        <td className="sp-vehicle">{vehicle}</td>
+        <td>
+          {mapsUrl && (
+            <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+              <MapPin size={14}/>
+            </a>
+          )}
+        </td>
+      </tr>
+    )
+    // ── Return Leg row (last crew stop → Airport) ──────────────────────────
+    if (group.returnLeg) {
+      const rlStop  = lastCrew?.matched?.stop_name || lastCrew?.matched?.name || lastCrew?.name || '—'
+      const rlRoute = `${rlStop} → ${group.airportName}`
+      rows.push(
+        <tr key={`rl-${seq}`} className="sp-ride-row sp-ride-row--sub">
+          <td className="sp-num">{seq++}</td>
+          <td><BlockBadge type="return_leg"/></td>
+          <td className="sp-mono">{flightNo}</td>
+          <td className="sp-mono sp-muted">{rlRoute}</td>
+          <td className="sp-mono sp-etdeta">
+            <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
+          </td>
+          <td className="sp-muted">{crewNames}</td>
+          <td className="sp-mono">{group.returnLeg.startTime ?? '—'}</td>
+          <td className="sp-mono">{group.returnLeg.endTime ?? '—'}</td>
+          <td className="sp-mono">{group.returnLeg.distanceKm ?? '—'}</td>
+          <td className="sp-vehicle">{vehicle}</td>
           <td/>
-          <td><BlockBadge type={block}/></td>
-          <td colSpan={2} className="sp-muted">{block === 'deadhead' ? `${group.airportName} → ${group.crew[0]?.matched?.stop_name || group.crew[0]?.name}` : block === 'return_leg' ? `${group.crew[group.crew.length-1]?.matched?.stop_name || group.crew[group.crew.length-1]?.name} → ${group.airportName}` : ''}</td>
-          <td colSpan={2} className="sp-mono">{t?.startTime ?? '—'} – {t?.endTime ?? '—'}</td>
-          <td className="sp-mono">{t?.distanceKm ?? '—'} km</td>
-          <td>{t?.durationMin ?? '—'} min</td>
-          <td colSpan={2}/>
         </tr>
-      ))}
-    </>
-  )
+      )
+    }
+  }
+
+  return rows
 }
 
 // ── Crew Manager Modal ────────────────────────────────────────────────────────
@@ -630,7 +699,7 @@ export default function SmartPlanner() {
       {step === 'plan' && generated?.length > 0 && (
         <section className="sp-section">
           <div className="sp-section-head">
-            <h2 className="sp-section-title">Generated Plan <span className="sp-count">({generated.length} groups)</span></h2>
+            <h2 className="sp-section-title">Generated Plan <span className="sp-count">({generated.length} rides · {generated.reduce((n, g) => n + 1 + (g.deadhead || g.returnLeg ? 1 : 0), 0)} rows)</span></h2>
             <button className="btn btn-primary btn-sm" onClick={handleExport}>
               <Download size={13}/> Export Ride Plan CSV
             </button>
@@ -654,13 +723,20 @@ export default function SmartPlanner() {
                 </tr>
               </thead>
               <tbody>
-                {generated.map((g, i) => <RideRow key={i} group={g} nth={i + 1} cityData={activeCityData}/>)}
+                {(() => {
+                  let seq = 1
+                  return generated.map((g, i) => {
+                    const rows = RideRows({ group: g, rowStart: seq, cityData: activeCityData })
+                    seq += rows.length
+                    return rows
+                  })
+                })()}
               </tbody>
             </table>
           </div>
 
           <p className="sp-note">
-            Click a row to see Deadhead / Return Leg details. Export CSV → upload to <strong>Ride Plan</strong> page → Follow each row to dispatch.
+            Each crew member has individual Deadhead + Pickup or Dropoff + Return Leg rows. Export CSV → upload to <strong>Ride Plan</strong> page → Follow each row to dispatch.
           </p>
         </section>
       )}

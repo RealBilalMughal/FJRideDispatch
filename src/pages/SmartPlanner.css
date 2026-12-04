@@ -406,18 +406,40 @@
 /* ── Plan table ─────────────────────────────────────────────────────────── */
 
 .sp-plan-table tbody tr.sp-ride-row {
-  cursor: pointer;
+  cursor: default;
 }
 
 .sp-plan-table tbody tr.sp-ride-row:hover td {
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
-.sp-ride-sub td {
-  background: var(--surface-alt, #f9f9f9);
-  font-size: 12px;
-  color: var(--muted);
-  padding: 4px 10px;
+/* Deadhead / Return Leg rows — slightly muted background */
+.sp-plan-table tbody tr.sp-ride-row--sub td {
+  background: var(--surface-alt, #fafafa);
+}
+
+.sp-plan-table tbody tr.sp-ride-row--sub:hover td {
+  background: color-mix(in srgb, var(--accent) 3%, var(--surface-alt, #fafafa));
+}
+
+/* Crew cell: name + count badge inline */
+.sp-crew-line {
+  margin-right: 5px;
+}
+
+.sp-crew-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
 }
 
 .sp-mono {

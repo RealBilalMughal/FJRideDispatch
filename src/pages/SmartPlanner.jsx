@@ -289,26 +289,65 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
+const SP_KEY = 'sp_planner_state'
+
+function loadSaved(activeCityId) {
+  try {
+    const raw = localStorage.getItem(SP_KEY)
+    if (!raw) return null
+    const saved = JSON.parse(raw)
+    // Discard if saved for a different city
+    if (saved.cityId && activeCityId && saved.cityId !== activeCityId) return null
+    return saved
+  } catch { return null }
+}
+
 export default function SmartPlanner() {
   const { cityId, allCities } = useCity()
 
-  const [planDate, setPlanDate]     = useState(pkToday)
-  const [flights, setFlights]       = useState([])
-  const [generated, setGenerated]   = useState(null)   // rideGroups[]
-  const [roster, setRoster]         = useState([])      // crew from DB
+  const activeCityId = cityId ?? allCities?.[0]?.id
+
+  // Initialise from localStorage — read once synchronously so the first
+  // render already has the right step/flights/plan (no flash of empty state).
+  const [planDate, setPlanDate]     = useState(() => loadSaved(activeCityId)?.planDate ?? pkToday)
+  const [flights, setFlights]       = useState(() => loadSaved(activeCityId)?.flights ?? [])
+  const [generated, setGenerated]   = useState(() => loadSaved(activeCityId)?.generated ?? null)
+  const [step, setStep]             = useState(() => loadSaved(activeCityId)?.step ?? 'upload')
+  const [roster, setRoster]         = useState([])
   const [vehicles, setVehicles]     = useState([])
   const [cityData, setCityData]     = useState(null)
   const [loading, setLoading]       = useState(false)
-  const [step, setStep]             = useState('upload') // upload | flights | plan
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [crewModalOpen, setCrewModalOpen] = useState(false)
 
-  const activeCityId = cityId ?? allCities?.[0]?.id
   const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
 
-  // ── When topbar city changes, clear stale city cache ─────────────────────
+  // ── Persist to localStorage whenever key state changes ───────────────────
+  useEffect(() => {
+    if (!activeCityId) return
+    try {
+      localStorage.setItem(SP_KEY, JSON.stringify({ cityId: activeCityId, planDate, flights, generated, step }))
+    } catch { /* storage full — ignore */ }
+  }, [activeCityId, planDate, flights, generated, step])
+
+  // ── When topbar city changes, clear stale city cache + saved plan ─────────
   useEffect(() => {
     setCityData(null)
+    // Clear saved state for old city so a fresh city starts clean
+    const saved = loadSaved(activeCityId)
+    if (!saved) {
+      setFlights([])
+      setGenerated(null)
+      setStep('upload')
+    }
+  }, [activeCityId])
+
+  // ── On mount (or city restore): load roster if flights already exist ───────
+  useEffect(() => {
+    if (activeCityId && (flights.length > 0 || generated)) {
+      loadRoster(activeCityId)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCityId])
 
   // ── Load crew + vehicles + full city row from DB ──────────────────────────
@@ -420,7 +459,7 @@ export default function SmartPlanner() {
             </button>
           )}
           {step !== 'upload' && (
-            <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null) }}>
+            <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null); localStorage.removeItem(SP_KEY) }}>
               <RefreshCw size={13}/> New Plan
             </button>
           )}

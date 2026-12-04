@@ -1,0 +1,386 @@
+/* Smart Dispatch Planner */
+
+.sp-page {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.sp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sp-top-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ── Sections ───────────────────────────────────────────────────────────── */
+
+.sp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sp-section + .sp-section {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.sp-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 0;
+}
+
+.sp-count {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sp-section-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ── Upload ─────────────────────────────────────────────────────────────── */
+
+.sp-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sp-date-input {
+  width: 180px;
+}
+
+.sp-dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  background: transparent;
+}
+
+.sp-dropzone:hover,
+.sp-dropzone:focus {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.sp-dropzone--loading {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sp-dz-icon {
+  color: var(--muted);
+}
+
+.sp-dz-label {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sp-dz-hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sp-or-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sp-or-row::before,
+.sp-or-row::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* ── Flights table ──────────────────────────────────────────────────────── */
+
+.sp-flights-wrap {
+  overflow-x: auto;
+}
+
+.sp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.sp-table th {
+  text-align: left;
+  padding: 7px 10px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.sp-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.sp-num {
+  color: var(--muted);
+  font-size: 11px;
+  width: 28px;
+  text-align: right;
+}
+
+.sp-th-hint {
+  font-weight: 400;
+  opacity: 0.6;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 10px;
+}
+
+.sp-cell-input {
+  width: 100%;
+  min-width: 60px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.sp-cell-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.sp-code {
+  width: 50px;
+  min-width: 50px;
+  text-transform: uppercase;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+
+.sp-time {
+  width: 100px;
+  min-width: 100px;
+}
+
+.sp-time-hint {
+  font-size: 10px;
+  color: var(--accent);
+  display: block;
+  margin-top: 2px;
+  min-height: 14px;
+}
+
+/* ── Crew cell ──────────────────────────────────────────────────────────── */
+
+.sp-crew-cell {
+  min-width: 200px;
+}
+
+.sp-crew-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.sp-crew-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sp-crew-tag--unmatched {
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
+  color: #d97706;
+}
+
+.sp-crew-tag-rm {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.6;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sp-crew-tag-rm:hover {
+  opacity: 1;
+}
+
+.sp-crew-add {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.sp-crew-input {
+  flex: 1;
+  min-width: 100px;
+}
+
+.sp-icon-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  cursor: pointer;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  transition: color 0.1s, border-color 0.1s;
+}
+
+.sp-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--text-light, var(--muted));
+}
+
+.sp-rm-btn:hover {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+
+/* ── Buffers ─────────────────────────────────────────────────────────────── */
+
+.sp-buffers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 10px 14px;
+  background: var(--surface-alt, #f9f9f9);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sp-buf-label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sp-buf-item {
+  white-space: nowrap;
+}
+
+.sp-buf-item strong {
+  color: var(--text);
+}
+
+/* ── Plan table ─────────────────────────────────────────────────────────── */
+
+.sp-plan-table tbody tr.sp-ride-row {
+  cursor: pointer;
+}
+
+.sp-plan-table tbody tr.sp-ride-row:hover td {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.sp-ride-sub td {
+  background: var(--surface-alt, #f9f9f9);
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 10px;
+}
+
+.sp-mono {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.sp-muted {
+  color: var(--muted);
+}
+
+.sp-vehicle {
+  font-weight: 600;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.sp-expand-btn {
+  color: var(--muted);
+  width: 20px;
+}
+
+/* ── Block badges ───────────────────────────────────────────────────────── */
+
+.sp-block-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.block-pickup    { background: #dcfce7; color: #16a34a; }
+.block-dropoff   { background: #dbeafe; color: #1d4ed8; }
+.block-deadhead  { background: #fef9c3; color: #ca8a04; }
+.block-rl        { background: #f3e8ff; color: #9333ea; }
+
+/* ── Note ──────────────────────────────────────────────────────────────── */
+
+.sp-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt, #f9f9f9);
+}
+
+.sp-flight-row td {
+  vertical-align: middle;
+}

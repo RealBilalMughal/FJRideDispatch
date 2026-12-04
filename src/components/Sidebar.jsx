@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
   BarChart3,
+  Bot,
   Calendar,
   Car,
   ChevronsLeft,
@@ -44,6 +45,7 @@ const NAV_SECTIONS = [
       { to: '/vehicle-board', label: 'Vehicle Board', icon: Calendar, page: 'rides', badge: 'unassigned' },
       { to: '/tracker', label: 'Tracker', icon: Satellite, page: 'rides' },
       { to: '/reports', label: 'Reports', icon: BarChart3, page: ['rides', 'ride_plan'] },
+      { to: '/smart-planner', label: 'Smart Planner', icon: Bot, page: 'ride_plan' },
     ],
   },
   {

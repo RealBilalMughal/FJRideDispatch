@@ -66,10 +66,25 @@ function incrementUsage(keyId: string) {
   dbRpc('ors_key_inc', { key_id: keyId }).catch(() => {})
 }
 
-// ── ORS call ──────────────────────────────────────────────────────────────
+// ── ORS calls ─────────────────────────────────────────────────────────────
 async function callOrs(apiKey: string, body: unknown) {
   const r = await fetch(
     'https://api.openrouteservice.org/v2/directions/driving-car/geojson',
+    {
+      method: 'POST',
+      headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  )
+  const text = await r.text()
+  let data: unknown
+  try { data = JSON.parse(text) } catch { data = { raw: text } }
+  return { ok: r.ok, status: r.status, data }
+}
+
+async function callOrsMatrix(apiKey: string, body: unknown) {
+  const r = await fetch(
+    'https://api.openrouteservice.org/v2/matrix/driving-car',
     {
       method: 'POST',
       headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
@@ -86,8 +101,11 @@ async function callOrs(apiKey: string, body: unknown) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
-  let body: unknown
-  try { body = await req.json() } catch { return json({ error: 'invalid JSON body' }, 400) }
+  let rawBody: unknown
+  try { rawBody = await req.json() } catch { return json({ error: 'invalid JSON body' }, 400) }
+  const body = rawBody as Record<string, unknown>
+
+  const isMatrix = body.type === 'matrix'
 
   // Resolve key: DB active key → env secret fallback
   let dbKey = await getActiveKey()
@@ -96,7 +114,11 @@ Deno.serve(async (req) => {
 
   if (!keyStr) return json({ error: 'No ORS API key configured' }, 500)
 
-  let result = await callOrs(keyStr, body)
+  // Strip internal `type` field before forwarding to ORS
+  const { type: _type, ...orsBody } = body
+
+  const call = isMatrix ? callOrsMatrix : callOrs
+  let result = await call(keyStr, orsBody)
 
   // On 429 with a DB key: switch to next key and retry once
   if (result.status === 429 && dbKey) {
@@ -104,7 +126,7 @@ Deno.serve(async (req) => {
     const nextKey = await switchKey(dbKey.id)
     if (nextKey) {
       dbKey = nextKey
-      result = await callOrs(nextKey.api_key, body)
+      result = await call(nextKey.api_key, orsBody)
     }
   }
 

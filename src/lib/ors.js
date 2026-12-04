@@ -97,6 +97,36 @@ export async function routeInfo(coords) {
   return result
 }
 
+// Travel-time + distance matrix for a list of locations (one ORS call).
+// locations: [{lat, lng}, ...] — first entry is treated as the airport (index 0).
+// Returns { durations: seconds[][], distances: km[][] } or null on failure.
+export async function travelMatrix(locations) {
+  const valid = (locations || []).filter(
+    (l) => Number.isFinite(l?.lat) && Number.isFinite(l?.lng),
+  )
+  if (valid.length < 2) return null
+  if (!(await isOrsReady())) return null
+  try {
+    const { data, error } = await supabase.functions.invoke('ors-route', {
+      body: {
+        type: 'matrix',
+        locations: valid.map((l) => [l.lng, l.lat]),  // ORS uses [lng, lat]
+        metrics: ['duration', 'distance'],
+        units: 'km',
+        radiuses: valid.map(() => -1),
+      },
+    })
+    if (error || !data?.durations) {
+      console.warn('[ORS matrix] failed:', error || 'no durations in response')
+      return null
+    }
+    return { durations: data.durations, distances: data.distances }
+  } catch (e) {
+    console.warn('[ORS matrix] exception:', e)
+    return null
+  }
+}
+
 // Reorder the crew stops for the shortest total drive (ORS optimization / Vroom).
 // `crewCoords`: [{ id, lat, lng }] ; `airport`: { lat, lng }.
 // pickup  -> vehicle ends at the airport ; dropoff -> vehicle starts at it.

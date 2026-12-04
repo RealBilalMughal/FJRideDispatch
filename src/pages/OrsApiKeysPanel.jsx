@@ -231,10 +231,10 @@ export default function OrsApiKeysPanel() {
                       <button
                         className={`ors-status-pill ${row.is_active ? 'ors-status-active' : 'ors-status-inactive'}`}
                         onClick={() => !row.is_active && setActive(row.id)}
-                        title={row.is_active ? 'Currently active' : 'Click to activate this key'}
+                        title={row.is_active ? 'Currently active — click another key to switch' : 'Click to make this the active key'}
                         style={{ cursor: row.is_active ? 'default' : 'pointer' }}
                       >
-                        {row.is_active ? 'Active' : 'Inactive'}
+                        {row.is_active ? 'Active' : 'Activate'}
                       </button>
                     </td>
 

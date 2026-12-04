@@ -2,6 +2,7 @@
 // and CSV export in Ride Plan format.
 
 import { distanceMeters } from './geo'
+import { travelMatrix } from './ors'
 
 // ── Time helpers ──────────────────────────────────────────────────────────────
 
@@ -143,7 +144,18 @@ export function sortCrew(crew, airportLat, airportLng, block) {
 // pickup:  crew[0] → crew[1] → … → airport
 // dropoff: airport → crew[0] → crew[1] → … → crew[n]
 // Includes crewWaitBuf at every intermediate crew stop.
-function groupRouteMin(crewGroup, airport, block, crewWaitBuf) {
+// matCtx: { dur(i,j)→min, dist(i,j)→km } where 0=airport, 1..n=crew (optional)
+function groupRouteMin(crewGroup, airport, block, crewWaitBuf, matCtx = null) {
+  if (matCtx && crewGroup.every((c) => c._matIdx != null)) {
+    const pts = block === 'pickup'
+      ? [...crewGroup.map((c) => c._matIdx), 0]
+      : [0, ...crewGroup.map((c) => c._matIdx)]
+    let mins = 0
+    for (let i = 0; i < pts.length - 1; i++) mins += matCtx.dur(pts[i], pts[i + 1])
+    if (crewGroup.length > 1) mins += (crewGroup.length - 1) * crewWaitBuf
+    return mins
+  }
+
   const pts = crewGroup.map((c) => c.matched ?? null)
   const aptPt = airport?.lat ? airport : null
 
@@ -157,15 +169,19 @@ function groupRouteMin(crewGroup, airport, block, crewWaitBuf) {
     if (p?.lat && q?.lat) {
       mins += travelMin(p.lat, p.lng, q.lat, q.lng)
     } else {
-      mins += 20  // unknown coords: assume 20 min
+      mins += 20
     }
   }
-  // Crew wait at every intermediate crew stop (not at the airport end)
-  const intermediateStops = block === 'pickup'
-    ? crewGroup.length - 1    // all crew stops except the last one before airport
-    : crewGroup.length - 1    // all crew stops except the first after airport
-  if (intermediateStops > 0) mins += intermediateStops * crewWaitBuf
+  if (crewGroup.length > 1) mins += (crewGroup.length - 1) * crewWaitBuf
   return mins
+}
+
+// Designations that always travel alone — never grouped with others.
+// CP (Captain) and FO (First Officer) are cockpit crew; each gets their own car.
+const SOLO_DESIGS = new Set(['CP', 'FO'])
+
+function isSolo(c) {
+  return SOLO_DESIGS.has((c.designation ?? '').toUpperCase())
 }
 
 // Split a distance-sorted crew array into spatial proximity groups.
@@ -174,16 +190,18 @@ function groupRouteMin(crewGroup, airport, block, crewWaitBuf) {
 //   1. Stop is within maxGroupRadiusKm of the anchor stop (direction filter).
 //   2. Adding the crew keeps total route travel time ≤ maxTravelMin (default 70 min).
 //
+// CP / FO always get their own individual group regardless of proximity.
 // Falls back to simple chunking when airport coords are unavailable.
 export function groupCrew(
   sortedCrew,
-  maxPerCar       = 3,
-  airportLat      = null,
-  airportLng      = null,
+  maxPerCar        = 3,
+  airportLat       = null,
+  airportLng       = null,
   maxGroupRadiusKm = 15,
-  block           = 'pickup',
-  crewWaitBuf     = 5,
-  maxTravelMin    = 70,
+  block            = 'pickup',
+  crewWaitBuf      = 5,
+  maxTravelMin     = 70,
+  matCtx           = null,
 ) {
   if (sortedCrew.length === 0) return []
 
@@ -195,30 +213,42 @@ export function groupCrew(
   while (unassigned.length > 0) {
     const anchor = unassigned.shift()
     const group  = [anchor]
-    const aLat   = anchor.matched?.lat
-    const aLng   = anchor.matched?.lng
 
-    if (aLat && aLng) {
-      const remaining = []
-      for (const c of unassigned) {
-        if (group.length >= maxPerCar) { remaining.push(c); continue }
-        const cLat = c.matched?.lat, cLng = c.matched?.lng
-        if (!cLat || !cLng) { remaining.push(c); continue }
+    // CP / FO → solo car, skip grouping loop entirely
+    if (!isSolo(anchor)) {
+      const aLat = anchor.matched?.lat
+      const aLng = anchor.matched?.lng
 
-        // ① Distance check
-        const distKmVal = distanceMeters(aLat, aLng, cLat, cLng) / 1000
-        if (distKmVal > maxGroupRadiusKm) { remaining.push(c); continue }
+      if (aLat && aLng) {
+        const remaining = []
+        for (const c of unassigned) {
+          // CP / FO never ride with others — keep in queue to form their own solo group
+          if (isSolo(c)) { remaining.push(c); continue }
 
-        // ② Travel-time check — would adding c keep the route ≤ maxTravelMin?
-        const tentative = [...group, c]
-        const mins = airport
-          ? groupRouteMin(tentative, airport, block, crewWaitBuf)
-          : 0   // no airport coords: skip time check
-        if (airport && mins > maxTravelMin) { remaining.push(c); continue }
+          if (group.length >= maxPerCar) { remaining.push(c); continue }
+          const cLat = c.matched?.lat, cLng = c.matched?.lng
+          if (!cLat || !cLng) { remaining.push(c); continue }
 
-        group.push(c)
+          // ① Distance/proximity check
+          if (matCtx && anchor._matIdx != null && c._matIdx != null) {
+            // Use ORS driving time anchor→candidate as proximity filter (25 min one-way)
+            if (matCtx.dur(anchor._matIdx, c._matIdx) > 25) { remaining.push(c); continue }
+          } else {
+            const distKmVal = distanceMeters(aLat, aLng, cLat, cLng) / 1000
+            if (distKmVal > maxGroupRadiusKm) { remaining.push(c); continue }
+          }
+
+          // ② Travel-time check — would adding c keep the route ≤ maxTravelMin?
+          const tentative = [...group, c]
+          const mins = airport
+            ? groupRouteMin(tentative, airport, block, crewWaitBuf, matCtx)
+            : 0
+          if (airport && mins > maxTravelMin) { remaining.push(c); continue }
+
+          group.push(c)
+        }
+        unassigned.splice(0, unassigned.length, ...remaining)
       }
-      unassigned.splice(0, unassigned.length, ...remaining)
     }
 
     groups.push(group)
@@ -270,59 +300,90 @@ function routeStats(points, crewWaitBuf, crewCount) {
 }
 
 // ── PICKUP ride calculation ───────────────────────────────────────────────────
-// crew: sorted (farthest first), each has .matched?.{lat,lng}
-// Returns { startTime, endTime, durationMin, distanceKm, crewAtAirport }
-export function calcPickup(crew, airport, etdLoc, buffers) {
-  const crewAtAirport = subMin(etdLoc, buffers.checkin) // ETD - check_in_buffer
+// crew: sorted (farthest first), each has .matched?.{lat,lng} and optional ._matIdx
+// matCtx: optional { dur(i,j)→min, dist(i,j)→km } where 0=airport, k+1=sortedCrew[k]
+export function calcPickup(crew, airport, etdLoc, buffers, matCtx = null) {
+  const crewAtAirport = subMin(etdLoc, buffers.checkin)
   if (!crewAtAirport) return null
 
-  const stops = [...crew.map((c) => c.matched ?? { lat: null, lng: null }), airport]
-  const { durationMin, distanceKm } = routeStats(stops, buffers.crew_wait, crew.length)
+  let durationMin, distanceKm
+  if (matCtx && crew.every((c) => c._matIdx != null)) {
+    // ORS matrix: crew[0] → crew[1] → … → airport(0)
+    const pts = [...crew.map((c) => c._matIdx), 0]
+    durationMin = 0; distanceKm = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      durationMin += matCtx.dur(pts[i], pts[i + 1])
+      distanceKm  += matCtx.dist(pts[i], pts[i + 1])
+    }
+    if (crew.length > 1) durationMin += (crew.length - 1) * buffers.crew_wait
+    durationMin = Math.round(durationMin)
+    distanceKm  = Math.round(distanceKm * 10) / 10
+  } else {
+    const stops = [...crew.map((c) => c.matched ?? { lat: null, lng: null }), airport]
+    ;({ durationMin, distanceKm } = routeStats(stops, buffers.crew_wait, crew.length))
+  }
 
   const startTime = subMin(crewAtAirport, durationMin)
   const endTime   = etdLoc
-
   return { startTime, endTime, durationMin, distanceKm, crewAtAirport }
 }
 
 // ── DEADHEAD calculation (Airport → first crew of PICKUP) ────────────────────
-// precedes the pickup ride; starts at airport
-export function calcDeadhead(pickupStart, deadheadBuffer, airport, firstCrew) {
+export function calcDeadhead(pickupStart, deadheadBuffer, airport, firstCrew, matCtx = null) {
   if (!pickupStart) return null
-  const dhEnd  = subMin(pickupStart, deadheadBuffer)
-  const lat1 = airport.lat, lng1 = airport.lng
-  const lat2 = firstCrew?.lat, lng2 = firstCrew?.lng
-  const dur  = travelMin(lat1, lng1, lat2, lng2)
-  const dist = distKm(lat1, lng1, lat2, lng2)
-  const dhStart = subMin(dhEnd, dur)
-  return { startTime: dhStart, endTime: dhEnd, durationMin: dur, distanceKm: dist }
+  const dhEnd = subMin(pickupStart, deadheadBuffer)
+  let dur, dist
+  if (matCtx && firstCrew?._matIdx != null) {
+    dur  = matCtx.dur(0, firstCrew._matIdx)
+    dist = matCtx.dist(0, firstCrew._matIdx)
+  } else {
+    dur  = travelMin(airport.lat, airport.lng, firstCrew?.lat, firstCrew?.lng)
+    dist = distKm(airport.lat, airport.lng, firstCrew?.lat, firstCrew?.lng)
+  }
+  return { startTime: subMin(dhEnd, dur), endTime: dhEnd, durationMin: Math.round(dur), distanceKm: Math.round(dist * 10) / 10 }
 }
 
 // ── DROP OFF ride calculation ─────────────────────────────────────────────────
 // crew: sorted (closest-to-airport first = will be dropped off last)
-export function calcDropoff(crew, airport, etaLoc, buffers) {
-  const airportPickup = addMin(etaLoc, buffers.checkout) // ETA + check_out_buffer
+export function calcDropoff(crew, airport, etaLoc, buffers, matCtx = null) {
+  const airportPickup = addMin(etaLoc, buffers.checkout)
   if (!airportPickup) return null
 
-  const stops = [airport, ...crew.map((c) => c.matched ?? { lat: null, lng: null })]
-  const { durationMin, distanceKm } = routeStats(stops, buffers.crew_wait, crew.length)
+  let durationMin, distanceKm
+  if (matCtx && crew.every((c) => c._matIdx != null)) {
+    // ORS matrix: airport(0) → crew[0] → crew[1] → …
+    const pts = [0, ...crew.map((c) => c._matIdx)]
+    durationMin = 0; distanceKm = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      durationMin += matCtx.dur(pts[i], pts[i + 1])
+      distanceKm  += matCtx.dist(pts[i], pts[i + 1])
+    }
+    if (crew.length > 1) durationMin += (crew.length - 1) * buffers.crew_wait
+    durationMin = Math.round(durationMin)
+    distanceKm  = Math.round(distanceKm * 10) / 10
+  } else {
+    const stops = [airport, ...crew.map((c) => c.matched ?? { lat: null, lng: null })]
+    ;({ durationMin, distanceKm } = routeStats(stops, buffers.crew_wait, crew.length))
+  }
 
   const startTime = airportPickup
   const endTime   = addMin(airportPickup, durationMin)
-
   return { startTime, endTime, durationMin, distanceKm, airportPickup }
 }
 
 // ── RETURN LEG calculation (last crew → Airport) ─────────────────────────────
-export function calcReturnLeg(dropoffEnd, returnLegBuffer, lastCrew, airport) {
+export function calcReturnLeg(dropoffEnd, returnLegBuffer, lastCrew, airport, matCtx = null) {
   if (!dropoffEnd) return null
   const rlStart = addMin(dropoffEnd, returnLegBuffer)
-  const lat1 = lastCrew?.lat, lng1 = lastCrew?.lng
-  const lat2 = airport.lat, lng2 = airport.lng
-  const dur  = travelMin(lat1, lng1, lat2, lng2)
-  const dist = distKm(lat1, lng1, lat2, lng2)
-  const rlEnd = addMin(rlStart, dur)
-  return { startTime: rlStart, endTime: rlEnd, durationMin: dur, distanceKm: dist }
+  let dur, dist
+  if (matCtx && lastCrew?._matIdx != null) {
+    dur  = matCtx.dur(lastCrew._matIdx, 0)
+    dist = matCtx.dist(lastCrew._matIdx, 0)
+  } else {
+    dur  = travelMin(lastCrew?.lat, lastCrew?.lng, airport.lat, airport.lng)
+    dist = distKm(lastCrew?.lat, lastCrew?.lng, airport.lat, airport.lng)
+  }
+  return { startTime: rlStart, endTime: addMin(rlStart, dur), durationMin: Math.round(dur), distanceKm: Math.round(dist * 10) / 10 }
 }
 
 // ── Vehicle reuse (greedy) ────────────────────────────────────────────────────
@@ -504,11 +565,12 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
 // roster: DB crew array (for coordinate lookup)
 // vehiclePool: DB vehicles (for name suggestions)
 // Returns rideGroups[]
-export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 3) {
+export async function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 3) {
   const buffers = getBuffers(cityData)
   const airport = {
     lat: cityData.airport_lat,
     lng: cityData.airport_lng,
+    _matIdx: 0,
   }
   const airportName = cityData.airport_name || 'Airport'
 
@@ -523,19 +585,32 @@ export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar =
     // Sort crew for route
     const sorted = sortCrew(matchedCrew, airport.lat, airport.lng, block)
 
+    // Build ORS travel-time matrix: [airport, crew[0], crew[1], ...]
+    // matCtx: { dur(i,j)→min, dist(i,j)→km } or null (haversine fallback)
+    const matLocs = [
+      { lat: airport.lat, lng: airport.lng },
+      ...sorted.map((c) => c.matched ?? { lat: null, lng: null }),
+    ]
+    const matData = await travelMatrix(matLocs)
+    const matCtx = matData ? {
+      dur:  (i, j) => (matData.durations[i]?.[j] ?? 1200) / 60,
+      dist: (i, j) =>  matData.distances[i]?.[j] ?? 10,
+    } : null
+
+    // Attach matrix index to each crew member (airport = 0, crew[k] = k+1)
+    const sortedWithIdx = sorted.map((c, k) => ({ ...c, _matIdx: k + 1 }))
+
     // Group by proximity + travel-time cap (≤70 min route per vehicle)
-    const groups = groupCrew(sorted, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait)
+    const groups = groupCrew(sortedWithIdx, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait, 70, matCtx)
 
     for (const crewGroup of groups) {
       if (block === 'pickup') {
-        const ride = calcPickup(crewGroup, airport, flight.etdLoc, buffers)
+        const ride = calcPickup(crewGroup, airport, flight.etdLoc, buffers, matCtx)
+        const firstCrewPt = crewGroup[0]
+          ? { ...(crewGroup[0].matched ?? {}), _matIdx: crewGroup[0]._matIdx }
+          : null
         const dh = ride
-          ? calcDeadhead(
-              ride.startTime,
-              buffers.deadhead,
-              airport,
-              crewGroup[0]?.matched ?? null,
-            )
+          ? calcDeadhead(ride.startTime, buffers.deadhead, airport, firstCrewPt, matCtx)
           : null
 
         rideGroups.push({
@@ -552,15 +627,13 @@ export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar =
           vehicle: null,
         })
       } else {
-        const ride = calcDropoff(crewGroup, airport, flight.etaLoc, buffers)
+        const ride = calcDropoff(crewGroup, airport, flight.etaLoc, buffers, matCtx)
         const lastCrew = crewGroup[crewGroup.length - 1]
+        const lastCrewPt = lastCrew
+          ? { ...(lastCrew.matched ?? {}), _matIdx: lastCrew._matIdx }
+          : null
         const rl = ride
-          ? calcReturnLeg(
-              ride.endTime,
-              buffers.return_leg,
-              lastCrew?.matched ?? null,
-              airport,
-            )
+          ? calcReturnLeg(ride.endTime, buffers.return_leg, lastCrewPt, airport, matCtx)
           : null
 
         rideGroups.push({

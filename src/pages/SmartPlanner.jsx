@@ -621,7 +621,7 @@ export default function SmartPlanner() {
         if (data) { city = data; setCityData(data) }
       }
 
-      const groups = generatePlan(validFlights, city, roster, vehicles)
+      const groups = await generatePlan(validFlights, city, roster, vehicles)
       // Sort by flight time (ETD for pickup, ETA for dropoff).
       // Treat 00:00–05:59 as "after midnight" (add 1440 min) so night flights
       // (22:00–23:59) appear before after-midnight arrivals (00:30, 01:00 etc.)

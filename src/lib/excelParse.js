@@ -117,9 +117,18 @@ function parseCrewCell(cell) {
 // ── Main entry point ──────────────────────────────────────────────────────────
 
 // Parse an .xlsx duty sheet file (Fly Jinnah / Aeroline format).
-// Column layout (0-indexed):
-//   0=SEQ  1=A/C REG  2=FLIGHT NO  3=FROM TO  4=ETD  5=ETA
-//   6=ETD(LOC)  7=ETA(LOC)  8=CREW MEMBERS  9=MOBILE  10=GEN
+//
+// Actual column layout (0-indexed, confirmed from real file header row):
+//   0 = FLIGHT NO   ("9P740\r\n( A320-174Y)")
+//   1 = FROM TO     ("ISB SHJ")
+//   2 = ETD (UTC)
+//   3 = ETA (UTC)
+//   4 = ETD (LOC)
+//   5 = ETA (LOC)
+//   6 = CREW MEMBERS
+//
+// A row is a flight header if col 0 is non-null.
+// A row is a crew sub-row if col 0 is null but col 6 is non-null.
 //
 // Returns { flights, rawLines } — same shape as dutyParse.js
 export async function parseExcelDutySheet(file) {
@@ -131,45 +140,43 @@ export async function parseExcelDutySheet(file) {
   const flights = []
   let current = null
 
-  // Row 0 is header — start from row 1
+  // Row 0 is the header row — skip it, start from row 1
   for (let ri = 1; ri < allRows.length; ri++) {
     const r = allRows[ri]
     if (!r || r.every((c) => c == null)) continue
 
-    const flightCell = r[2]
+    const flightCell = r[0]  // col A = FLIGHT NO
 
     if (flightCell != null) {
-      // New flight block
+      // New flight block row
       const parsed = parseFlightCell(flightCell)
       if (!parsed) continue
 
-      const { from, to } = parseFromTo(r[3])
-      const etdLoc  = cleanTime(r[6])
-      const etaLoc  = cleanTime(r[7])
-      const acReg   = cleanStr(r[1])
+      const { from, to } = parseFromTo(r[1])  // col B = FROM TO
+      const etdLoc = cleanTime(r[4])            // col E = ETD (LOC)
+      const etaLoc = cleanTime(r[5])            // col F = ETA (LOC)
 
       current = {
         id:       `f_${flights.length}`,
         flightNo: parsed.flightNo,
         aircraft: parsed.aircraft,
-        acReg,
         from, to, etdLoc, etaLoc,
         crew: [],
       }
       flights.push(current)
     }
 
-    // Crew member on this row (column I / index 8)
-    const crewCell = r[8]
+    // Crew member on this row (col G = CREW MEMBERS)
+    const crewCell = r[6]
     if (crewCell != null && current) {
       const entry = parseCrewCell(crewCell)
       if (entry) {
-        current.crew.push({ ...entry, phone: cleanPhone(r[9]) })
+        current.crew.push({ ...entry, phone: null })
       }
     }
   }
 
-  // rawLines: a flat representation for the debug panel (array of string arrays)
+  // rawLines: flat representation for the debug panel
   const rawLines = allRows.slice(1).map((r) =>
     (r || []).map((c) => (c != null ? String(c) : '')).filter(Boolean)
   )

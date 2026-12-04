@@ -482,6 +482,29 @@
   vertical-align: middle;
 }
 
+/* ── Plan row action column ──────────────────────────────────────────────────── */
+
+.sp-plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sp-plan-map-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 5px;
+  border-radius: 4px;
+  color: var(--accent);
+  text-decoration: none;
+  transition: background 0.1s, color 0.1s;
+}
+
+.sp-plan-map-btn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 /* ── Crew Manager Modal ──────────────────────────────────────────────────────── */
 
 .sp-cm-backdrop {

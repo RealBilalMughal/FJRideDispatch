@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react'
-import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users } from 'lucide-react'
+import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
@@ -107,9 +107,40 @@ function FlightRow({ flight, roster, onChange, onRemove, idx, cityAptCode }) {
   )
 }
 
+// ── Google Maps route builder ─────────────────────────────────────────────────
+
+function buildGmapsUrl(group, cityData) {
+  const aptCoord = (cityData?.airport_lat && cityData?.airport_lng)
+    ? `${cityData.airport_lat},${cityData.airport_lng}`
+    : null
+  const aptName  = cityData?.airport_name || 'Airport'
+  const apt      = aptCoord ?? aptName
+
+  const crewPts = group.crew.map((c) => {
+    const m = c.matched
+    if (m?.stop_lat && m?.stop_lng) return `${m.stop_lat},${m.stop_lng}`
+    return m?.stop_name || c.name || ''
+  }).filter(Boolean)
+
+  if (!crewPts.length) return null
+
+  const points = group.block === 'pickup'
+    ? [...crewPts, apt]           // crew → airport
+    : [apt, ...crewPts]           // airport → crew
+
+  if (points.length < 2) return null
+
+  const origin      = encodeURIComponent(points[0])
+  const destination = encodeURIComponent(points[points.length - 1])
+  const mid         = points.slice(1, -1).map(encodeURIComponent).join('|')
+  let url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`
+  if (mid) url += `&waypoints=${mid}`
+  return url
+}
+
 // ── Generated ride table ──────────────────────────────────────────────────────
 
-function RideRow({ group, nth }) {
+function RideRow({ group, nth, cityData }) {
   const [open, setOpen] = useState(false)
 
   const rows = []
@@ -120,6 +151,8 @@ function RideRow({ group, nth }) {
     rows.push({ block: 'dropoff', t: group.ride })
     if (group.returnLeg) rows.push({ block: 'return_leg', t: group.returnLeg })
   }
+
+  const mapsUrl = buildGmapsUrl(group, cityData)
 
   return (
     <>
@@ -137,7 +170,16 @@ function RideRow({ group, nth }) {
         <td className="sp-mono">{group.ride?.endTime ?? '—'}</td>
         <td className="sp-mono">{group.ride?.distanceKm ?? '—'}</td>
         <td className="sp-vehicle">{group.vehicle ?? '—'}</td>
-        <td className="sp-expand-btn">{open ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}</td>
+        <td>
+          <div className="sp-plan-actions" onClick={(e) => e.stopPropagation()}>
+            {mapsUrl && (
+              <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+                <MapPin size={14}/>
+              </a>
+            )}
+            <span className="sp-expand-btn">{open ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}</span>
+          </div>
+        </td>
       </tr>
       {open && rows.map(({ block, t }, i) => (
         <tr key={i} className="sp-ride-sub">
@@ -147,8 +189,7 @@ function RideRow({ group, nth }) {
           <td colSpan={2} className="sp-mono">{t?.startTime ?? '—'} – {t?.endTime ?? '—'}</td>
           <td className="sp-mono">{t?.distanceKm ?? '—'} km</td>
           <td>{t?.durationMin ?? '—'} min</td>
-          <td/>
-          <td/>
+          <td colSpan={2}/>
         </tr>
       ))}
     </>
@@ -482,11 +523,11 @@ export default function SmartPlanner() {
                   <th>End</th>
                   <th>KM est.</th>
                   <th>Vehicle</th>
-                  <th/>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {generated.map((g, i) => <RideRow key={i} group={g} nth={i + 1}/>)}
+                {generated.map((g, i) => <RideRow key={i} group={g} nth={i + 1} cityData={activeCityData}/>)}
               </tbody>
             </table>
           </div>

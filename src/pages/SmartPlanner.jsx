@@ -165,7 +165,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
       rows.push(
         <tr key={`dh-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>
-          <td className="sp-mono sp-tripid">{tripId}</td>
+          <td className="sp-mono sp-tripid">{tripId}-D</td>
           <td className="sp-mono">{flightNo}</td>
           <td className="sp-mono sp-muted">{flightCode}</td>
           <td><BlockBadge type="deadhead"/></td>
@@ -263,7 +263,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
       rows.push(
         <tr key={`rl-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>
-          <td className="sp-mono sp-tripid">{tripId}</td>
+          <td className="sp-mono sp-tripid">{tripId}-R</td>
           <td className="sp-mono">{flightNo}</td>
           <td className="sp-mono sp-muted">{flightCode}</td>
           <td><BlockBadge type="return_leg"/></td>

@@ -371,7 +371,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
         const dhCrew = g.crew[0] ? (g.crew[0].matched?.name || g.crew[0].name) : ''
         rows.push(csvRow([
           date, base, car, '',
-          'deadhead', tripId, flightNo, flightCode,
+          'deadhead', `${tripId}-D`, flightNo, flightCode,
           g.airportName, g.crew[0]?.matched?.stop_name || dhCrew,
           g.deadhead.startTime, g.deadhead.endTime,
           g.deadhead.distanceKm, 0, dhCrew,
@@ -403,7 +403,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
         const rlCrew = lastCrew ? (lastCrew.matched?.name || lastCrew.name) : ''
         rows.push(csvRow([
           date, base, car, '',
-          'return_leg', tripId, flightNo, flightCode,
+          'return_leg', `${tripId}-R`, flightNo, flightCode,
           lastCrew?.matched?.stop_name || rlCrew,
           g.airportName,
           g.returnLeg.startTime, g.returnLeg.endTime,

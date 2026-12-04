@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
-import { X, Upload, FileText, ChevronRight, Trash2, Plus, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react'
+import { X, Upload, FileText, ChevronRight, Trash2, Plus, AlertCircle, ChevronDown, ChevronUp, UserMinus } from 'lucide-react'
 import { parseDutySheet } from '../lib/dutyParse'
 import { parseExcelDutySheet } from '../lib/excelParse'
 import './PdfImportDrawer.css'
@@ -27,13 +27,11 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
   const [rawLines, setRawLines]           = useState([])
   const [error, setError]                 = useState(null)
   const [showRaw, setShowRaw]             = useState(false)
-  const [skippedIntl, setSkippedIntl]     = useState(0)
   const fileRef                           = useRef()
 
   const reset = () => {
     setStep('upload')
     setRows([])
-    setSkippedIntl(0)
     setRawLines([])
     setError(null)
     setParsing(false)
@@ -59,7 +57,6 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
         : await parseDutySheet(file)
       const { flights, rawLines: rl } = result
       setRawLines(rl)
-      setSkippedIntl(result.skippedInternational ?? 0)
       if (!flights.length) {
         setError('No flight rows detected. You can add rows manually below.')
         setRows([mkRow()])
@@ -87,6 +84,14 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
 
   const updateCrewCell = (idx, val) =>
     setRows((prev) => prev.map((r, i) => i === idx ? { ...r, crewRaw: val } : r))
+
+  const removeCrewTag = (rowIdx, crewIdx) =>
+    setRows((prev) => prev.map((r, i) => {
+      if (i !== rowIdx) return r
+      const tags = parseCrewTags(r.crewRaw)
+      tags.splice(crewIdx, 1)
+      return { ...r, crewRaw: tags.join(', ') }
+    }))
 
   const addRow = () => setRows((prev) => [...prev, mkRow()])
 
@@ -167,9 +172,6 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
               <div className="pid-sheet-info">
                 <span>
                   {rows.length} row{rows.length !== 1 ? 's' : ''} extracted — verify and edit before proceeding.
-                  {skippedIntl > 0 && (
-                    <span className="pid-intl-note"> · {skippedIntl} international crew excluded (emp# 3xxxxx)</span>
-                  )}
                 </span>
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <button className="pid-link" onClick={() => setShowRaw((s) => !s)} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
@@ -191,7 +193,7 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
                       <th>ETD (LOC)</th>
                       <th>ETA (LOC)</th>
                       <th>Duty</th>
-                      <th className="pid-th-crew">Crew <span className="pid-th-hint">(comma-separated)</span></th>
+                      <th className="pid-th-crew">Crew <span className="pid-th-hint">(click × to remove)</span></th>
                       <th/>
                     </tr>
                   </thead>
@@ -206,11 +208,10 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
                         <td><Cell value={r.etaLoc}   onChange={(v) => updateRow(i, 'etaLoc', v)}                 placeholder="HH:MM" type="time" className="pid-fw-time"/></td>
                         <td><Cell value={r.dutyTime} onChange={(v) => updateRow(i, 'dutyTime', v)}               placeholder="HH:MM" type="time" className="pid-fw-time"/></td>
                         <td className="pid-td-crew">
-                          <input
-                            className="pid-cell-input pid-fw-crew"
-                            value={r.crewRaw}
-                            placeholder="Ali, Sara, Ahmed…"
-                            onChange={(e) => updateCrewCell(i, e.target.value)}
+                          <CrewTagsCell
+                            crewRaw={r.crewRaw}
+                            onRemove={(ci) => removeCrewTag(i, ci)}
+                            onChange={(val) => updateCrewCell(i, val)}
                           />
                         </td>
                         <td>
@@ -248,6 +249,68 @@ export default function PdfImportDrawer({ open, onClose, onProceed }) {
         )}
       </aside>
     </>
+  )
+}
+
+// ── Crew tags cell ────────────────────────────────────────────────────────────
+
+const DESG_SET = new Set(['CP','FO','SO','CS','CC','CE','CA','FA','SE','FE','DH'])
+
+function parseCrewTags(crewRaw) {
+  if (!crewRaw) return []
+  return crewRaw.split(/,|;/).map((s) => s.trim()).filter(Boolean)
+}
+
+function crewTagDesig(entry) {
+  const first = entry.split(/\s+/)[0].toUpperCase()
+  return DESG_SET.has(first) ? first : null
+}
+
+function CrewTagsCell({ crewRaw, onRemove, onChange }) {
+  const [addVal, setAddVal] = useState('')
+  const tags = parseCrewTags(crewRaw)
+
+  const commitAdd = () => {
+    const v = addVal.trim()
+    if (!v) return
+    const next = [...tags, v].join(', ')
+    onChange(next)
+    setAddVal('')
+  }
+
+  return (
+    <div className="pid-crew-cell">
+      {tags.length > 0 && (
+        <div className="pid-crew-tags">
+          {tags.map((t, ci) => {
+            const desig = crewTagDesig(t)
+            return (
+              <span key={ci} className="pid-crew-tag">
+                {desig && <span className="pid-crew-tag-desig">{desig}</span>}
+                <span className="pid-crew-tag-name">{desig ? t.slice(desig.length).trim() : t}</span>
+                <button className="pid-crew-tag-rm" onClick={() => onRemove(ci)} title="Remove crew member">
+                  <X size={10}/>
+                </button>
+              </span>
+            )
+          })}
+        </div>
+      )}
+      <div className="pid-crew-add">
+        <input
+          className="pid-cell-input pid-crew-add-input"
+          value={addVal}
+          placeholder={tags.length ? 'Add crew…' : 'FO Ali Raza…'}
+          onChange={(e) => setAddVal(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitAdd() } }}
+        />
+        {addVal.trim() && (
+          <button className="pid-crew-add-btn" onClick={commitAdd} title="Add">
+            <Plus size={11}/>
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 

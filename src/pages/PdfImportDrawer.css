@@ -192,9 +192,89 @@
   flex-shrink: 0;
 }
 
-.pid-intl-note {
-  color: #d97706;
-  font-size: 12px;
+/* ── Crew tags ──────────────────────────────────────────────────────────────── */
+
+.pid-crew-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pid-crew-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.pid-crew-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.pid-crew-tag-desig {
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.pid-crew-tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.pid-crew-tag-rm {
+  background: none;
+  border: none;
+  padding: 0 1px;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.55;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.pid-crew-tag-rm:hover {
+  opacity: 1;
+  color: #ef4444;
+}
+
+.pid-crew-add {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pid-crew-add-input {
+  flex: 1;
+  min-width: 60px;
+}
+
+.pid-crew-add-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  cursor: pointer;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.pid-crew-add-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .pid-link {
@@ -266,7 +346,7 @@
 .pid-th-num   { width: 28px; text-align: center; }
 .pid-td-num   { width: 28px; text-align: center; color: var(--muted); font-size: 11px; }
 .pid-th-hint  { font-weight: 400; opacity: 0.6; text-transform: none; letter-spacing: 0; font-size: 10px; }
-.pid-td-crew  { min-width: 160px; }
+.pid-td-crew  { min-width: 180px; }
 
 /* Cell inputs */
 

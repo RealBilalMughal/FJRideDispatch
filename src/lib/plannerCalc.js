@@ -329,13 +329,20 @@ function csvRow(fields) {
   }).join(',')
 }
 
-const PLAN_HEADER = 'Date,Base,Car,Ad-hoc Car,Block Type,Trip ID,Flight No,Origin,Destination,Start Time,End Time,Distance (km),Crew Count,Crew'
+const PLAN_HEADER = 'Date,Base,Car,Ad-hoc Car,Block Type,Trip ID,Flight No,Flight Code,Origin,Destination,Start Time,End Time,Distance (km),Crew Count,Crew'
 
 // planDate: "YYYY-MM-DD"  → CSV date format "DD-MM-YY"
 function planDateFmt(d) {
   if (!d) return ''
   const [y, mo, day] = d.split('-')
   return `${day}-${mo}-${y.slice(2)}`
+}
+
+// planDate: "YYYY-MM-DD" → "DDMMYY" prefix for Trip ID
+function tripDatePfx(d) {
+  if (!d) return '000000'
+  const [y, mo, day] = d.split('-')
+  return `${day}${mo}${y.slice(2)}`
 }
 
 function crewNames(crew) {
@@ -346,15 +353,17 @@ function crewNames(crew) {
 // planDate: "YYYY-MM-DD", base: "LHE"
 export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
   const rows = [PLAN_HEADER]
-  const date = planDateFmt(planDate)
-  let tripNo = 1
+  const date   = planDateFmt(planDate)
+  const pfx    = tripDatePfx(planDate)
+  let grpNo = 1
 
   for (const g of rideGroups) {
-    const car = g.vehicle ?? ''
+    const car      = g.vehicle ?? ''
     const flightNo = g.flightNo
-    const tripId = `T${String(tripNo).padStart(3,'0')}`
-    const crewStr = crewNames(g.crew)
-    const crewCount = g.block === 'pickup' || g.block === 'dropoff' ? g.crew.length : 1
+    const flightCode = `${g.from || ''}-${g.to || ''}`
+    const tripId   = `${pfx}${String(grpNo).padStart(3, '0')}`
+    const crewStr  = crewNames(g.crew)
+    const crewCnt  = g.block === 'pickup' || g.block === 'dropoff' ? g.crew.length : 0
 
     if (g.block === 'pickup') {
       // 1. Deadhead (Airport → first crew)
@@ -362,48 +371,48 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
         const dhCrew = g.crew[0] ? (g.crew[0].matched?.name || g.crew[0].name) : ''
         rows.push(csvRow([
           date, base, car, '',
-          'deadhead', tripId, flightNo,
+          'deadhead', tripId, flightNo, flightCode,
           g.airportName, g.crew[0]?.matched?.stop_name || dhCrew,
           g.deadhead.startTime, g.deadhead.endTime,
-          g.deadhead.distanceKm, 1, dhCrew,
+          g.deadhead.distanceKm, 0, dhCrew,
         ]))
       }
       // 2. Pickup
       rows.push(csvRow([
         date, base, car, '',
-        'pickup', tripId, flightNo,
+        'pickup', tripId, flightNo, flightCode,
         g.crew[0]?.matched?.stop_name || crewNames([g.crew[0]]),
         g.airportName,
         g.ride.startTime, g.ride.endTime,
-        g.ride.distanceKm, crewCount, crewStr,
+        g.ride.distanceKm, crewCnt, crewStr,
       ]))
 
     } else if (g.block === 'dropoff') {
-      // 1. Drop off
       const lastCrew = g.crew[g.crew.length - 1]
+      // 1. Drop off
       rows.push(csvRow([
         date, base, car, '',
-        'dropoff', tripId, flightNo,
+        'dropoff', tripId, flightNo, flightCode,
         g.airportName,
         lastCrew?.matched?.stop_name || crewNames([lastCrew]),
         g.ride.startTime, g.ride.endTime,
-        g.ride.distanceKm, crewCount, crewStr,
+        g.ride.distanceKm, crewCnt, crewStr,
       ]))
       // 2. Return Leg
       if (g.returnLeg) {
         const rlCrew = lastCrew ? (lastCrew.matched?.name || lastCrew.name) : ''
         rows.push(csvRow([
           date, base, car, '',
-          'return_leg', tripId, flightNo,
+          'return_leg', tripId, flightNo, flightCode,
           lastCrew?.matched?.stop_name || rlCrew,
           g.airportName,
           g.returnLeg.startTime, g.returnLeg.endTime,
-          g.returnLeg.distanceKm, 1, rlCrew,
+          g.returnLeg.distanceKm, 0, rlCrew,
         ]))
       }
     }
 
-    tripNo++
+    grpNo++
   }
 
   return rows.join('\n')

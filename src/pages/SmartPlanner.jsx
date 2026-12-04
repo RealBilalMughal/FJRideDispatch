@@ -107,49 +107,48 @@ function FlightRow({ flight, roster, onChange, onRemove, idx, cityAptCode }) {
   )
 }
 
-// ── Google Maps route builder ─────────────────────────────────────────────────
+// ── Google Maps route builder (per-row, 2 points) ────────────────────────────
 
-function buildGmapsUrl(group, cityData) {
+// rowBlock: 'deadhead' | 'pickup' | 'dropoff' | 'return_leg'
+// crew: single crew entry with .matched coords
+// cityData: has airport_lat/lng/airport_name
+function buildRowMapsUrl(rowBlock, crew, cityData) {
   const aptCoord = (cityData?.airport_lat && cityData?.airport_lng)
     ? `${cityData.airport_lat},${cityData.airport_lng}`
     : null
-  const aptName  = cityData?.airport_name || 'Airport'
-  const apt      = aptCoord ?? aptName
+  const aptPt = aptCoord ?? cityData?.airport_name ?? 'Airport'
 
-  const crewPts = group.crew.map((c) => {
-    const m = c.matched
-    if (m?.stop_lat && m?.stop_lng) return `${m.stop_lat},${m.stop_lng}`
-    return m?.stop_name || c.name || ''
-  }).filter(Boolean)
+  const m = crew?.matched
+  const crewPt = (m?.stop_lat && m?.stop_lng)
+    ? `${m.stop_lat},${m.stop_lng}`
+    : (m?.stop_name || crew?.name || '')
 
-  if (!crewPts.length) return null
+  if (!crewPt) return null
 
-  const points = group.block === 'pickup'
-    ? [...crewPts, apt]           // crew → airport
-    : [apt, ...crewPts]           // airport → crew
+  // deadhead: airport → first crew stop
+  // pickup:   crew stop → airport
+  // dropoff:  airport → last crew stop
+  // return_leg: last crew stop → airport
+  const isAptFirst = rowBlock === 'deadhead' || rowBlock === 'dropoff'
+  const origin      = encodeURIComponent(isAptFirst ? aptPt : crewPt)
+  const destination = encodeURIComponent(isAptFirst ? crewPt : aptPt)
 
-  if (points.length < 2) return null
-
-  const origin      = encodeURIComponent(points[0])
-  const destination = encodeURIComponent(points[points.length - 1])
-  const mid         = points.slice(1, -1).map(encodeURIComponent).join('|')
-  let url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`
-  if (mid) url += `&waypoints=${mid}`
-  return url
+  return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`
 }
 
 // ── Generated ride table ──────────────────────────────────────────────────────
 
 // Each group produces flat rows: deadhead+pickup or dropoff+returnleg
-// Returns array of <tr> elements (no expand/collapse needed)
-function RideRows({ group, rowStart, cityData }) {
-  const mapsUrl = buildGmapsUrl(group, cityData)
-  const crewNames = group.crew.map((c) => c.matched?.name || c.name).join(', ')
+// Returns array of <tr> elements
+// tripId: pre-formatted "DDMMYY001" string shared between DH+PK (or DO+RL)
+function RideRows({ group, rowStart, tripId, cityData }) {
+  const crewName  = group.crew[0] ? (group.crew[0].matched?.name || group.crew[0].name) : '—'
   const flightNo  = group.flightNo
+  const flightCode = `${group.from || '?'}-${group.to || '?'}`
   const vehicle   = group.vehicle ?? '—'
   const etdeta    = group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')
   const etdetalbl = group.block === 'pickup' ? 'ETD' : 'ETA'
-  const crewCount = group.crew.length
+  const crewCount = group.crew.length   // 1 for individual rows; 0 shown for DH/RL
 
   const firstCrew = group.crew[0]
   const lastCrew  = group.crew[group.crew.length - 1]
@@ -160,39 +159,53 @@ function RideRows({ group, rowStart, cityData }) {
   if (group.block === 'pickup') {
     // ── Deadhead row (Airport → first crew stop) ───────────────────────────
     if (group.deadhead) {
-      const dhStop = firstCrew?.matched?.stop_name || firstCrew?.matched?.name || firstCrew?.name || '—'
+      const dhStop  = firstCrew?.matched?.stop_name || firstCrew?.matched?.name || firstCrew?.name || '—'
       const dhRoute = `${group.airportName} → ${dhStop}`
+      const dhUrl   = buildRowMapsUrl('deadhead', firstCrew, cityData)
       rows.push(
         <tr key={`dh-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>
-          <td><BlockBadge type="deadhead"/></td>
+          <td className="sp-mono sp-tripid">{tripId}</td>
           <td className="sp-mono">{flightNo}</td>
+          <td className="sp-mono sp-muted">{flightCode}</td>
+          <td><BlockBadge type="deadhead"/></td>
           <td className="sp-mono sp-muted">{dhRoute}</td>
           <td className="sp-mono sp-etdeta">
             <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
           </td>
-          <td className="sp-muted">{crewNames}</td>
+          <td className="sp-muted">{crewName}</td>
+          <td className="sp-mono sp-count-cell sp-muted">—</td>
           <td className="sp-mono">{group.deadhead.startTime ?? '—'}</td>
           <td className="sp-mono">{group.deadhead.endTime ?? '—'}</td>
           <td className="sp-mono">{group.deadhead.distanceKm ?? '—'}</td>
           <td className="sp-vehicle">{vehicle}</td>
-          <td/>
+          <td>
+            {dhUrl && (
+              <a className="sp-plan-map-btn" href={dhUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+                <MapPin size={14}/>
+              </a>
+            )}
+          </td>
         </tr>
       )
     }
     // ── Pickup row ─────────────────────────────────────────────────────────
-    const pickupRoute = `${firstCrew?.matched?.stop_name || firstCrew?.name || '—'} → ${group.airportName}`
+    const pkStop  = firstCrew?.matched?.stop_name || firstCrew?.name || '—'
+    const pkRoute = `${pkStop} → ${group.airportName}`
+    const pkUrl   = buildRowMapsUrl('pickup', firstCrew, cityData)
     rows.push(
       <tr key={`pk-${seq}`} className="sp-ride-row">
         <td className="sp-num">{seq++}</td>
-        <td><BlockBadge type="pickup"/></td>
+        <td className="sp-mono sp-tripid">{tripId}</td>
         <td className="sp-mono">{flightNo}</td>
-        <td className="sp-mono">{pickupRoute}</td>
+        <td className="sp-mono sp-muted">{flightCode}</td>
+        <td><BlockBadge type="pickup"/></td>
+        <td className="sp-mono">{pkRoute}</td>
         <td className="sp-mono sp-etdeta">
           <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
         </td>
-        <td>
-          <span className="sp-crew-line">{crewNames}</span>
+        <td>{crewName}</td>
+        <td className="sp-mono sp-count-cell">
           <span className="sp-crew-count-badge">{crewCount}</span>
         </td>
         <td className="sp-mono">{group.ride?.startTime ?? '—'}</td>
@@ -200,8 +213,8 @@ function RideRows({ group, rowStart, cityData }) {
         <td className="sp-mono">{group.ride?.distanceKm ?? '—'}</td>
         <td className="sp-vehicle">{vehicle}</td>
         <td>
-          {mapsUrl && (
-            <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+          {pkUrl && (
+            <a className="sp-plan-map-btn" href={pkUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
               <MapPin size={14}/>
             </a>
           )}
@@ -211,18 +224,22 @@ function RideRows({ group, rowStart, cityData }) {
 
   } else {
     // ── Dropoff row ────────────────────────────────────────────────────────
-    const dropRoute = `${group.airportName} → ${lastCrew?.matched?.stop_name || lastCrew?.name || '—'}`
+    const doStop  = lastCrew?.matched?.stop_name || lastCrew?.name || '—'
+    const doRoute = `${group.airportName} → ${doStop}`
+    const doUrl   = buildRowMapsUrl('dropoff', lastCrew, cityData)
     rows.push(
       <tr key={`do-${seq}`} className="sp-ride-row">
         <td className="sp-num">{seq++}</td>
-        <td><BlockBadge type="dropoff"/></td>
+        <td className="sp-mono sp-tripid">{tripId}</td>
         <td className="sp-mono">{flightNo}</td>
-        <td className="sp-mono">{dropRoute}</td>
+        <td className="sp-mono sp-muted">{flightCode}</td>
+        <td><BlockBadge type="dropoff"/></td>
+        <td className="sp-mono">{doRoute}</td>
         <td className="sp-mono sp-etdeta">
           <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
         </td>
-        <td>
-          <span className="sp-crew-line">{crewNames}</span>
+        <td>{crewName}</td>
+        <td className="sp-mono sp-count-cell">
           <span className="sp-crew-count-badge">{crewCount}</span>
         </td>
         <td className="sp-mono">{group.ride?.startTime ?? '—'}</td>
@@ -230,8 +247,8 @@ function RideRows({ group, rowStart, cityData }) {
         <td className="sp-mono">{group.ride?.distanceKm ?? '—'}</td>
         <td className="sp-vehicle">{vehicle}</td>
         <td>
-          {mapsUrl && (
-            <a className="sp-plan-map-btn" href={mapsUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+          {doUrl && (
+            <a className="sp-plan-map-btn" href={doUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
               <MapPin size={14}/>
             </a>
           )}
@@ -242,21 +259,31 @@ function RideRows({ group, rowStart, cityData }) {
     if (group.returnLeg) {
       const rlStop  = lastCrew?.matched?.stop_name || lastCrew?.matched?.name || lastCrew?.name || '—'
       const rlRoute = `${rlStop} → ${group.airportName}`
+      const rlUrl   = buildRowMapsUrl('return_leg', lastCrew, cityData)
       rows.push(
         <tr key={`rl-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>
-          <td><BlockBadge type="return_leg"/></td>
+          <td className="sp-mono sp-tripid">{tripId}</td>
           <td className="sp-mono">{flightNo}</td>
+          <td className="sp-mono sp-muted">{flightCode}</td>
+          <td><BlockBadge type="return_leg"/></td>
           <td className="sp-mono sp-muted">{rlRoute}</td>
           <td className="sp-mono sp-etdeta">
             <span className="sp-etdeta-label">{etdetalbl}</span>{etdeta}
           </td>
-          <td className="sp-muted">{crewNames}</td>
+          <td className="sp-muted">{crewName}</td>
+          <td className="sp-mono sp-count-cell sp-muted">—</td>
           <td className="sp-mono">{group.returnLeg.startTime ?? '—'}</td>
           <td className="sp-mono">{group.returnLeg.endTime ?? '—'}</td>
           <td className="sp-mono">{group.returnLeg.distanceKm ?? '—'}</td>
           <td className="sp-vehicle">{vehicle}</td>
-          <td/>
+          <td>
+            {rlUrl && (
+              <a className="sp-plan-map-btn" href={rlUrl} target="_blank" rel="noreferrer" title="Open route in Google Maps">
+                <MapPin size={14}/>
+              </a>
+            )}
+          </td>
         </tr>
       )
     }
@@ -710,11 +737,14 @@ export default function SmartPlanner() {
               <thead>
                 <tr>
                   <th>#</th>
+                  <th>Trip ID</th>
+                  <th>Flight No</th>
+                  <th>Flight Code</th>
                   <th>Block</th>
-                  <th>Flight</th>
                   <th>Route</th>
                   <th>ETD/ETA (LOC)</th>
                   <th>Crew</th>
+                  <th className="sp-th-count">Count</th>
                   <th>Start</th>
                   <th>End</th>
                   <th>KM est.</th>
@@ -724,10 +754,16 @@ export default function SmartPlanner() {
               </thead>
               <tbody>
                 {(() => {
+                  // Build DDMMYY prefix from planDate "YYYY-MM-DD"
+                  const [yyyy, mm, dd] = (planDate || '').split('-')
+                  const datePfx = dd && mm && yyyy ? `${dd}${mm}${yyyy.slice(2)}` : '000000'
                   let seq = 1
-                  return generated.map((g, i) => {
-                    const rows = RideRows({ group: g, rowStart: seq, cityData: activeCityData })
+                  let grpSeq = 1
+                  return generated.map((g) => {
+                    const tripId = `${datePfx}${String(grpSeq).padStart(3, '0')}`
+                    const rows = RideRows({ group: g, rowStart: seq, tripId, cityData: activeCityData })
                     seq += rows.length
+                    grpSeq++
                     return rows
                   })
                 })()}

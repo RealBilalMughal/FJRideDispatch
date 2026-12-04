@@ -422,10 +422,17 @@
   background: color-mix(in srgb, var(--accent) 3%, var(--surface-alt, #fafafa));
 }
 
-/* Crew cell: name + count badge inline */
-.sp-crew-line {
-  margin-right: 5px;
+/* Trip ID column */
+.sp-tripid {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
+
+/* Count column */
+.sp-th-count { text-align: center; }
+.sp-count-cell { text-align: center; }
 
 .sp-crew-count-badge {
   display: inline-flex;

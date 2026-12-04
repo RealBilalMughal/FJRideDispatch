@@ -1,9 +1,9 @@
-import { useState, useCallback, useRef } from 'react'
-import { Bot, Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X } from 'lucide-react'
+import { useState, useCallback } from 'react'
+import { Upload, Trash2, Plus, ChevronDown, ChevronUp, Download, RefreshCw, UserPlus, X, FileText } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
-import { parseDutySheet, emptyFlight } from '../lib/dutyParse'
+import { emptyFlight } from '../lib/dutyParse'
 import {
   generatePlan,
   exportPlanCsv,
@@ -12,6 +12,7 @@ import {
 } from '../lib/plannerCalc'
 import { downloadCsv } from '../lib/csv'
 import { pkToday } from '../lib/time'
+import PdfImportDrawer from './PdfImportDrawer'
 import './SmartPlanner.css'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -159,9 +160,8 @@ export default function SmartPlanner() {
   const [vehicles, setVehicles]     = useState([])
   const [cityData, setCityData]     = useState(null)
   const [loading, setLoading]       = useState(false)
-  const [parsing, setParsing]       = useState(false)
   const [step, setStep]             = useState('upload') // upload | flights | plan
-  const fileRef = useRef()
+  const [drawerOpen, setDrawerOpen] = useState(false)
 
   const activeCityId = cityId ?? allCities?.[0]?.id
   const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
@@ -170,50 +170,21 @@ export default function SmartPlanner() {
   const loadRoster = useCallback(async (cid) => {
     if (!cid) return
     const [crewRes, vehicleRes] = await Promise.all([
-      supabase.from('crew').select('id,name,contact,employee_no,stop_name,lat,lng,city_id').eq('city_id', cid).eq('is_active', true),
+      supabase.from('crew').select('id,name,contact,employee_no,stop_name,stop_lat,stop_lng,city_id').eq('city_id', cid).eq('is_active', true),
       supabase.from('vehicles').select('id,vehicle_no,city_id').eq('city_id', cid).eq('is_active', true),
     ])
     if (crewRes.data) setRoster(crewRes.data)
     if (vehicleRes.data) setVehicles(vehicleRes.data)
   }, [])
 
-  // ── PDF upload ─────────────────────────────────────────────────────────────
-  const handleFile = useCallback(async (file) => {
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-      toast.error('Please upload a PDF file')
-      return
-    }
-    setParsing(true)
-    try {
-      const { flights: parsed } = await parseDutySheet(file)
-      if (!parsed.length) {
-        toast.error('No flight rows detected — please add rows manually')
-        setFlights([emptyFlight()])
-      } else {
-        setFlights(parsed)
-        toast.success(`${parsed.length} flight${parsed.length > 1 ? 's' : ''} detected`)
-      }
-      setGenerated(null)
-      setStep('flights')
-
-      // Load roster after parsing
-      await loadRoster(activeCityId)
-    } catch (err) {
-      toast.error('Could not read PDF: ' + err.message)
-      setFlights([emptyFlight()])
-      setStep('flights')
-    } finally {
-      setParsing(false)
-    }
+  // ── Drawer: proceed with verified flights ────────────────────────────────
+  const handleDrawerProceed = useCallback(async (parsedFlights) => {
+    setFlights(parsedFlights)
+    setGenerated(null)
+    setStep('flights')
+    toast.success(`${parsedFlights.length} flight${parsedFlights.length !== 1 ? 's' : ''} imported`)
+    await loadRoster(activeCityId)
   }, [activeCityId, loadRoster])
-
-  const onFileChange = (e) => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = '' }
-  const onDrop = useCallback((e) => {
-    e.preventDefault()
-    const f = e.dataTransfer.files?.[0]
-    if (f) handleFile(f)
-  }, [handleFile])
-  const onDragOver = (e) => e.preventDefault()
 
   // ── Generate plan ─────────────────────────────────────────────────────────
   const handleGenerate = async () => {
@@ -264,8 +235,15 @@ export default function SmartPlanner() {
   return (
     <div className="page sp-page">
       <div className="sp-topbar">
-        <h1 className="page-title"><Bot size={18} style={{ verticalAlign: 'middle', marginRight: 6 }}/>Smart Dispatch Planner</h1>
+        <h1 className="page-title">Smart Dispatch Planner</h1>
         <div className="sp-top-actions">
+          <div className="sp-date-field">
+            <label className="sp-date-label">Plan Date</label>
+            <input type="date" className="field-input sp-date-input" value={planDate} onChange={(e) => setPlanDate(e.target.value)}/>
+          </div>
+          <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
+            <FileText size={13}/> Import Duty Sheet
+          </button>
           {step !== 'upload' && (
             <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null) }}>
               <RefreshCw size={13}/> New Plan
@@ -279,38 +257,26 @@ export default function SmartPlanner() {
         </div>
       </div>
 
-      {/* ── Step 1: Upload ─────────────────────────────────────────────────── */}
+      {/* ── Step 1: Start screen ───────────────────────────────────────────── */}
       {step === 'upload' && (
         <section className="sp-section">
-          <h2 className="sp-section-title">Upload Duty Sheet</h2>
+          <h2 className="sp-section-title">Get Started</h2>
 
-          <div className="sp-upload-row">
-            <label className="field-label">Plan Date</label>
-            <input type="date" className="field-input sp-date-input" value={planDate} onChange={(e) => setPlanDate(e.target.value)}/>
+          <div className="sp-start-options">
+            <button className="sp-start-card" onClick={() => setDrawerOpen(true)}>
+              <FileText size={28} className="sp-start-icon"/>
+              <span className="sp-start-label">Import Duty Sheet</span>
+              <span className="sp-start-hint">Upload Excel (.xlsx) or PDF duty sheet and review data</span>
+            </button>
+
+            <div className="sp-start-or">or</div>
+
+            <button className="sp-start-card sp-start-card--secondary" onClick={() => { setFlights([emptyFlight()]); loadRoster(activeCityId); setStep('flights') }}>
+              <Plus size={28} className="sp-start-icon"/>
+              <span className="sp-start-label">Enter Manually</span>
+              <span className="sp-start-hint">Add flights one by one</span>
+            </button>
           </div>
-
-          <div
-            className={`sp-dropzone ${parsing ? 'sp-dropzone--loading' : ''}`}
-            onDrop={onDrop}
-            onDragOver={onDragOver}
-            onClick={() => !parsing && fileRef.current?.click()}
-          >
-            {parsing ? (
-              <span className="sp-dz-label">Parsing PDF…</span>
-            ) : (
-              <>
-                <Upload size={32} className="sp-dz-icon"/>
-                <span className="sp-dz-label">Drop duty sheet PDF here, or click to browse</span>
-                <span className="sp-dz-hint">Aeroline / Fly Jinnah duty sheet (PDF)</span>
-              </>
-            )}
-          </div>
-          <input ref={fileRef} type="file" accept=".pdf" style={{ display: 'none' }} onChange={onFileChange}/>
-
-          <div className="sp-or-row"><span>or</span></div>
-          <button className="btn btn-sm" onClick={() => { setFlights([emptyFlight()]); loadRoster(activeCityId); setStep('flights') }}>
-            <Plus size={13}/> Enter flights manually
-          </button>
         </section>
       )}
 
@@ -320,10 +286,9 @@ export default function SmartPlanner() {
           <div className="sp-section-head">
             <h2 className="sp-section-title">Flights <span className="sp-count">({flights.length})</span></h2>
             <div className="sp-section-actions">
-              <button className="btn btn-sm" onClick={() => fileRef.current?.click()}>
-                <Upload size={13}/> Re-upload PDF
+              <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
+                <FileText size={13}/> Re-import PDF
               </button>
-              <input ref={fileRef} type="file" accept=".pdf" style={{ display: 'none' }} onChange={onFileChange}/>
               <button className="btn btn-sm" onClick={() => setFlights((f) => [...f, emptyFlight()])}>
                 <Plus size={13}/> Add Row
               </button>
@@ -412,6 +377,12 @@ export default function SmartPlanner() {
           </p>
         </section>
       )}
+
+      <PdfImportDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onProceed={handleDrawerProceed}
+      />
     </div>
   )
 }

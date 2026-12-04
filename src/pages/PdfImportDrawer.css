@@ -1,0 +1,381 @@
+/* PDF Import Drawer — right-side slide-over */
+
+.pid-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.3);
+  z-index: 400;
+  animation: pid-fade-in 0.15s ease;
+}
+
+@keyframes pid-fade-in {
+  from { opacity: 0 }
+  to   { opacity: 1 }
+}
+
+.pid-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(680px, 100vw);
+  background: var(--bg);
+  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
+  z-index: 401;
+  display: flex;
+  flex-direction: column;
+  animation: pid-slide-in 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes pid-slide-in {
+  from { transform: translateX(100%) }
+  to   { transform: translateX(0) }
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+
+.pid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pid-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.pid-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pid-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 4px;
+  transition: color 0.1s, background 0.1s;
+}
+
+.pid-close:hover {
+  color: var(--text);
+  background: var(--surface-alt, #f4f4f4);
+}
+
+/* ── Step indicator ─────────────────────────────────────────────────────── */
+
+.pid-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pid-step {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pid-step--active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pid-step--done {
+  color: #16a34a;
+}
+
+.pid-step-sep {
+  color: var(--border);
+}
+
+/* ── Body ───────────────────────────────────────────────────────────────── */
+
+.pid-body {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Upload step ────────────────────────────────────────────────────────── */
+
+.pid-upload-wrap {
+  padding: 32px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pid-dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 64px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.pid-dropzone:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.pid-dropzone--loading {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pid-dz-icon {
+  color: var(--muted);
+}
+
+.pid-dz-label {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.pid-dz-hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ── Error ──────────────────────────────────────────────────────────────── */
+
+.pid-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #dc2626;
+}
+
+/* ── Sheet step ─────────────────────────────────────────────────────────── */
+
+.pid-sheet-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 0;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pid-sheet-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pid-link {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pid-link:hover {
+  opacity: 0.8;
+}
+
+/* Spreadsheet */
+
+.pid-sheet-scroll {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-height: 0;
+}
+
+.pid-sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  table-layout: fixed;
+}
+
+.pid-sheet-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt, #f9f9f9);
+  padding: 7px 8px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.pid-sheet-table td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.pid-sheet-table tr:last-child td {
+  border-bottom: none;
+}
+
+.pid-sheet-table tr:hover td {
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+.pid-row-empty td {
+  opacity: 0.6;
+}
+
+.pid-th-num   { width: 28px; text-align: center; }
+.pid-td-num   { width: 28px; text-align: center; color: var(--muted); font-size: 11px; }
+.pid-th-hint  { font-weight: 400; opacity: 0.6; text-transform: none; letter-spacing: 0; font-size: 10px; }
+.pid-td-crew  { min-width: 160px; }
+
+/* Cell inputs */
+
+.pid-cell-input {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  font-family: inherit;
+  transition: border-color 0.1s, background 0.1s;
+}
+
+.pid-cell-input:hover {
+  border-color: var(--border);
+}
+
+.pid-cell-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.pid-fw-flight { width: 80px;  min-width: 80px; }
+.pid-fw-apt    { width: 46px;  min-width: 46px; text-transform: uppercase; font-family: monospace; }
+.pid-fw-time   { width: 90px;  min-width: 90px; }
+.pid-fw-crew   { min-width: 140px; }
+
+.pid-rm {
+  background: none;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  border-radius: 3px;
+  transition: color 0.1s;
+}
+
+.pid-rm:hover { color: #ef4444; }
+
+.pid-add-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  width: 100%;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-bottom: 12px;
+  transition: color 0.1s, border-color 0.1s;
+}
+
+.pid-add-row:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ── Footer ─────────────────────────────────────────────────────────────── */
+
+.pid-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* ── Raw text debug ─────────────────────────────────────────────────────── */
+
+.pid-raw {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+}
+
+.pid-raw-label {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+
+.pid-raw-pre {
+  font-size: 10px;
+  font-family: monospace;
+  background: var(--surface-alt, #f5f5f5);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre;
+  color: var(--text);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* ── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 600px) {
+  .pid-drawer {
+    width: 100vw;
+  }
+  .pid-sheet-table {
+    font-size: 11px;
+  }
+}

@@ -49,6 +49,13 @@ export function distKm(lat1, lng1, lat2, lng2) {
 
 // ── Crew helpers ──────────────────────────────────────────────────────────────
 
+// Normalize DB crew row: expose stop_lat/stop_lng as lat/lng so calc functions
+// can use a single coord accessor regardless of DB column naming.
+function normCoords(r) {
+  if (!r) return r
+  return { ...r, lat: r.stop_lat ?? null, lng: r.stop_lng ?? null }
+}
+
 // Match duty-sheet crew entries against the DB crew roster
 // Returns crewEntry with matched { id, lat, lng, stop_name, name } or unmatched coords null
 export function matchCrewRoster(entries, roster) {
@@ -57,13 +64,13 @@ export function matchCrewRoster(entries, roster) {
     const byPhone = e.phone
       ? roster.find((r) => r.contact === e.phone || r.contact?.replace(/\s/g,'') === e.phone?.replace(/\s/g,''))
       : null
-    if (byPhone) return { ...e, matched: byPhone }
+    if (byPhone) return { ...e, matched: normCoords(byPhone) }
 
     // Name match (lowercase, normalised)
     const norm = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
     const target = norm(e.name)
     const exact = roster.find((r) => norm(r.name) === target)
-    if (exact) return { ...e, matched: exact }
+    if (exact) return { ...e, matched: normCoords(exact) }
 
     // Fuzzy: every word in one name appears in the other
     const tWords = target.split(' ')
@@ -71,7 +78,7 @@ export function matchCrewRoster(entries, roster) {
       const rWords = norm(r.name).split(' ')
       return tWords.every((w) => rWords.includes(w)) || rWords.every((w) => tWords.includes(w))
     })
-    if (fuzzy) return { ...e, matched: fuzzy }
+    if (fuzzy) return { ...e, matched: normCoords(fuzzy) }
 
     return { ...e, matched: null }
   })

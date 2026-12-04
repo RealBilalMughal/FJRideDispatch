@@ -112,28 +112,51 @@ function FlightRow({ flight, roster, onChange, onRemove, idx, cityAptCode }) {
 // rowBlock: 'deadhead' | 'pickup' | 'dropoff' | 'return_leg'
 // crew: single crew entry with .matched coords
 // cityData: has airport_lat/lng/airport_name
-function buildRowMapsUrl(rowBlock, crew, cityData) {
+// Get a point string for one crew member (coords preferred, else stop name, else crew name)
+function crewPoint(c) {
+  const m = c?.matched
+  if (m?.stop_lat && m?.stop_lng) return `${m.stop_lat},${m.stop_lng}`
+  return m?.stop_name || c?.name || null
+}
+
+// Build a Google Maps directions URL supporting multi-crew club pickups/dropoffs.
+// rowBlock: 'pickup'|'dropoff'|'deadhead'|'return_leg'
+// crewList: array of crew objects (all crew in the group)
+// For deadhead / return_leg only the relevant single crew (first / last) is passed.
+function buildRowMapsUrl(rowBlock, crewList, cityData) {
   const aptCoord = (cityData?.airport_lat && cityData?.airport_lng)
-    ? `${cityData.airport_lat},${cityData.airport_lng}`
-    : null
+    ? `${cityData.airport_lat},${cityData.airport_lng}` : null
   const aptPt = aptCoord ?? cityData?.airport_name ?? 'Airport'
 
-  const m = crew?.matched
-  const crewPt = (m?.stop_lat && m?.stop_lng)
-    ? `${m.stop_lat},${m.stop_lng}`
-    : (m?.stop_name || crew?.name || '')
+  const crew = Array.isArray(crewList) ? crewList : [crewList]
+  const pts  = crew.map(crewPoint).filter(Boolean)
+  if (!pts.length) return null
 
-  if (!crewPt) return null
+  let origin, destination, waypoints
 
-  // deadhead: airport → first crew stop
-  // pickup:   crew stop → airport
-  // dropoff:  airport → last crew stop
-  // return_leg: last crew stop → airport
-  const isAptFirst = rowBlock === 'deadhead' || rowBlock === 'dropoff'
-  const origin      = encodeURIComponent(isAptFirst ? aptPt : crewPt)
-  const destination = encodeURIComponent(isAptFirst ? crewPt : aptPt)
+  if (rowBlock === 'deadhead') {
+    // Airport → first crew stop (single point)
+    origin      = aptPt
+    destination = pts[0]
+  } else if (rowBlock === 'return_leg') {
+    // Last crew stop → Airport (single point)
+    origin      = pts[0]
+    destination = aptPt
+  } else if (rowBlock === 'pickup') {
+    // crew1 → crew2 → … → Airport
+    origin      = pts[0]
+    destination = aptPt
+    if (pts.length > 1) waypoints = pts.slice(1)
+  } else {
+    // dropoff: Airport → crew1 → crew2 → … → last crew
+    origin      = aptPt
+    destination = pts[pts.length - 1]
+    if (pts.length > 1) waypoints = pts.slice(0, -1)
+  }
 
-  return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`
+  let url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`
+  if (waypoints?.length) url += `&waypoints=${waypoints.map(encodeURIComponent).join('|')}`
+  return url
 }
 
 // ── Generated ride table ──────────────────────────────────────────────────────
@@ -142,16 +165,19 @@ function buildRowMapsUrl(rowBlock, crew, cityData) {
 // Returns array of <tr> elements
 // tripId: pre-formatted "DDMMYY001" string shared between DH+PK (or DO+RL)
 function RideRows({ group, rowStart, tripId, cityData }) {
-  const crewName  = group.crew[0] ? (group.crew[0].matched?.name || group.crew[0].name) : '—'
-  const flightNo  = group.flightNo
+  const flightNo   = group.flightNo
   const flightCode = `${group.from || '?'}-${group.to || '?'}`
-  const vehicle   = group.vehicle ?? '—'
-  const etdeta    = group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')
-  const etdetalbl = group.block === 'pickup' ? 'ETD' : 'ETA'
-  const crewCount = group.crew.length   // 1 for individual rows; 0 shown for DH/RL
+  const vehicle    = group.vehicle ?? '—'
+  const etdeta     = group.block === 'pickup' ? (group.etdLoc ?? '—') : (group.etaLoc ?? '—')
+  const etdetalbl  = group.block === 'pickup' ? 'ETD' : 'ETA'
+  const crewCount  = group.crew.length
 
   const firstCrew = group.crew[0]
   const lastCrew  = group.crew[group.crew.length - 1]
+
+  // All crew names for display — first crew shown first
+  const crewNames = group.crew.map((c) => c.matched?.name || c.name).filter(Boolean)
+  const crewName  = crewNames.join(', ') || '—'
 
   const rows = []
   let seq = rowStart
@@ -161,7 +187,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
     if (group.deadhead) {
       const dhStop  = firstCrew?.matched?.stop_name || firstCrew?.matched?.name || firstCrew?.name || '—'
       const dhRoute = `${group.airportName} → ${dhStop}`
-      const dhUrl   = buildRowMapsUrl('deadhead', firstCrew, cityData)
+      const dhUrl   = buildRowMapsUrl('deadhead', firstCrew, cityData)  // single point
       rows.push(
         <tr key={`dh-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>
@@ -192,7 +218,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
     // ── Pickup row ─────────────────────────────────────────────────────────
     const pkStop  = firstCrew?.matched?.stop_name || firstCrew?.name || '—'
     const pkRoute = `${pkStop} → ${group.airportName}`
-    const pkUrl   = buildRowMapsUrl('pickup', firstCrew, cityData)
+    const pkUrl   = buildRowMapsUrl('pickup', group.crew, cityData)  // all crew → airport
     rows.push(
       <tr key={`pk-${seq}`} className="sp-ride-row">
         <td className="sp-num">{seq++}</td>
@@ -226,7 +252,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
     // ── Dropoff row ────────────────────────────────────────────────────────
     const doStop  = lastCrew?.matched?.stop_name || lastCrew?.name || '—'
     const doRoute = `${group.airportName} → ${doStop}`
-    const doUrl   = buildRowMapsUrl('dropoff', lastCrew, cityData)
+    const doUrl   = buildRowMapsUrl('dropoff', group.crew, cityData)  // airport → all crew
     rows.push(
       <tr key={`do-${seq}`} className="sp-ride-row">
         <td className="sp-num">{seq++}</td>
@@ -259,7 +285,7 @@ function RideRows({ group, rowStart, tripId, cityData }) {
     if (group.returnLeg) {
       const rlStop  = lastCrew?.matched?.stop_name || lastCrew?.matched?.name || lastCrew?.name || '—'
       const rlRoute = `${rlStop} → ${group.airportName}`
-      const rlUrl   = buildRowMapsUrl('return_leg', lastCrew, cityData)
+      const rlUrl   = buildRowMapsUrl('return_leg', lastCrew, cityData)  // single point
       rows.push(
         <tr key={`rl-${seq}`} className="sp-ride-row sp-ride-row--sub">
           <td className="sp-num">{seq++}</td>

@@ -326,8 +326,9 @@ function crewKey(c) {
 }
 
 function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
-  const [search,   setSearch]   = useState('')
-  const [selected, setSelected] = useState(new Set()) // Set of keys
+  const [search,      setSearch]      = useState('')
+  const [desigFilter, setDesigFilter] = useState('')   // '' = All designations
+  const [selected,    setSelected]    = useState(new Set()) // Set of keys
 
   // Collect unique crew across all flights
   const uniqueCrew = useMemo(() => {
@@ -348,12 +349,21 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
     return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName))
   }, [flights, roster])
 
-  // Case-insensitive partial match on display name
+  // Sorted list of distinct designations present in this duty sheet
+  const desigOptions = useMemo(() => {
+    const s = new Set(uniqueCrew.map((c) => c.desig).filter(Boolean))
+    return [...s].sort()
+  }, [uniqueCrew])
+
+  // Filter by name AND designation
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return uniqueCrew
-    return uniqueCrew.filter((c) => c.displayName.toLowerCase().includes(q))
-  }, [uniqueCrew, search])
+    return uniqueCrew.filter((c) => {
+      if (q && !c.displayName.toLowerCase().includes(q)) return false
+      if (desigFilter && c.desig !== desigFilter) return false
+      return true
+    })
+  }, [uniqueCrew, search, desigFilter])
 
   const allFilteredSelected = filtered.length > 0 && filtered.every((c) => selected.has(c.key))
   const someSelected = selected.size > 0
@@ -389,7 +399,7 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
           <button className="sp-cm-close" onClick={onClose}><X size={15}/></button>
         </div>
 
-        {/* Search + select controls */}
+        {/* Search + desig filter + select controls */}
         <div className="sp-cm-toolbar">
           <div className="sp-cm-search-wrap">
             <Search size={13} className="sp-cm-search-icon"/>
@@ -400,8 +410,25 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
               onChange={(e) => { setSearch(e.target.value); setSelected(new Set()) }}
               autoFocus
             />
-            {search && <button className="sp-cm-search-clear" onClick={() => { setSearch(''); setSelected(new Set()) }}><X size={11}/></button>}
+            {(search || desigFilter) && (
+              <button className="sp-cm-search-clear" onClick={() => { setSearch(''); setDesigFilter(''); setSelected(new Set()) }}>
+                <X size={11}/>
+              </button>
+            )}
           </div>
+          {desigOptions.length > 0 && (
+            <select
+              className="sp-cm-desig-filter"
+              value={desigFilter}
+              onChange={(e) => { setDesigFilter(e.target.value); setSelected(new Set()) }}
+              title="Filter by designation"
+            >
+              <option value="">All Desig.</option>
+              {desigOptions.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          )}
           <div className="sp-cm-sel-actions">
             <button className="sp-cm-sel-btn" onClick={allFilteredSelected ? deselectAll : selectAll} disabled={filtered.length === 0}>
               {allFilteredSelected ? 'Deselect All' : 'Select All'}
@@ -413,7 +440,13 @@ function CrewManagerModal({ flights, roster, onDeleteCrew, onClose }) {
         {/* Table */}
         <div className="sp-cm-body">
           {filtered.length === 0 ? (
-            <p className="sp-cm-empty">{uniqueCrew.length === 0 ? 'No crew members in current flights.' : `No results for "${search}"`}</p>
+            <p className="sp-cm-empty">
+              {uniqueCrew.length === 0
+                ? 'No crew members in current flights.'
+                : desigFilter && !search
+                  ? `No ${desigFilter} crew members.`
+                  : `No results for "${search}"${desigFilter ? ` · ${desigFilter}` : ''}`}
+            </p>
           ) : (
             <table className="sp-cm-table">
               <thead>

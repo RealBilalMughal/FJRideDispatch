@@ -10,6 +10,7 @@ import {
   getBuffers,
   matchCrewRoster,
   detectBlock,
+  parseTimeMin,
 } from '../lib/plannerCalc'
 import { downloadCsv } from '../lib/csv'
 import { pkToday } from '../lib/time'
@@ -587,6 +588,12 @@ export default function SmartPlanner() {
       }
 
       const groups = generatePlan(validFlights, city, roster, vehicles)
+      // Sort by flight time ascending (ETD for pickup, ETA for dropoff) → 00:00 … 23:59
+      groups.sort((a, b) => {
+        const tA = parseTimeMin(a.block === 'pickup' ? a.etdLoc : a.etaLoc) ?? 9999
+        const tB = parseTimeMin(b.block === 'pickup' ? b.etdLoc : b.etaLoc) ?? 9999
+        return tA - tB
+      })
       setGenerated(groups)
       setStep('plan')
       toast.success(`Plan generated: ${groups.length} ride group${groups.length !== 1 ? 's' : ''}`)

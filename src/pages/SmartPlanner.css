@@ -422,6 +422,37 @@
   background: color-mix(in srgb, var(--accent) 3%, var(--surface-alt, #fafafa));
 }
 
+/* Flight divider rows */
+.sp-plan-table tbody tr.sp-flight-divider td {
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-alt, #f5f5f5));
+  border-top: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.sp-fdiv-flight {
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.03em;
+}
+
+.sp-fdiv-sep {
+  margin: 0 6px;
+  color: var(--muted);
+}
+
+.sp-fdiv-route {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sp-fdiv-time {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* Trip ID column */
 .sp-tripid {
   font-size: 11px;

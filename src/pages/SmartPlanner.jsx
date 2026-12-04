@@ -754,17 +754,34 @@ export default function SmartPlanner() {
               </thead>
               <tbody>
                 {(() => {
-                  // Build DDMMYY prefix from planDate "YYYY-MM-DD"
                   const [yyyy, mm, dd] = (planDate || '').split('-')
                   const datePfx = dd && mm && yyyy ? `${dd}${mm}${yyyy.slice(2)}` : '000000'
                   let seq = 1
                   let grpSeq = 1
-                  return generated.map((g) => {
+                  let lastFlight = null
+                  return generated.flatMap((g) => {
+                    const dividers = []
+                    if (g.flightNo !== lastFlight) {
+                      const time = g.block === 'pickup' ? g.etdLoc : g.etaLoc
+                      const lbl  = g.block === 'pickup' ? 'ETD' : 'ETA'
+                      dividers.push(
+                        <tr key={`fdiv-${g.flightNo}-${grpSeq}`} className="sp-flight-divider">
+                          <td colSpan={14}>
+                            <span className="sp-fdiv-flight">{g.flightNo}</span>
+                            <span className="sp-fdiv-sep">·</span>
+                            <span className="sp-fdiv-route">{g.from} → {g.to}</span>
+                            <span className="sp-fdiv-sep">·</span>
+                            <span className="sp-fdiv-time">{lbl} {time ?? '—'}</span>
+                          </td>
+                        </tr>
+                      )
+                      lastFlight = g.flightNo
+                    }
                     const tripId = `${datePfx}${String(grpSeq).padStart(3, '0')}`
                     const rows = RideRows({ group: g, rowStart: seq, tripId, cityData: activeCityData })
                     seq += rows.length
                     grpSeq++
-                    return rows
+                    return [...dividers, ...rows]
                   })
                 })()}
               </tbody>

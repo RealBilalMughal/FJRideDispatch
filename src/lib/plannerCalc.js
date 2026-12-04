@@ -425,7 +425,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
 // roster: DB crew array (for coordinate lookup)
 // vehiclePool: DB vehicles (for name suggestions)
 // Returns rideGroups[]
-export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 1) {
+export function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 3) {
   const buffers = getBuffers(cityData)
   const airport = {
     lat: cityData.airport_lat,

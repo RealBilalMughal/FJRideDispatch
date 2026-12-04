@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
-import { Upload, Trash2, Plus, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin, Search } from 'lucide-react'
+import { Upload, Trash2, Plus, Download, RefreshCw, UserPlus, X, FileText, Users, MapPin, Search, ChevronDown, ChevronUp } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useCity } from '../context/useCity'
@@ -512,6 +512,7 @@ export default function SmartPlanner() {
   const [loading, setLoading]       = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [crewModalOpen, setCrewModalOpen] = useState(false)
+  const [flightsCollapsed, setFlightsCollapsed] = useState(false)
 
   const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
 
@@ -697,6 +698,13 @@ export default function SmartPlanner() {
       {step !== 'upload' && (
         <section className="sp-section">
           <div className="sp-section-head">
+            <button
+              className="sp-collapse-btn"
+              onClick={() => setFlightsCollapsed((v) => !v)}
+              title={flightsCollapsed ? 'Expand flights' : 'Collapse flights'}
+            >
+              {flightsCollapsed ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
+            </button>
             <h2 className="sp-section-title">Flights <span className="sp-count">({flights.length})</span></h2>
             <div className="sp-section-actions">
               <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
@@ -708,7 +716,7 @@ export default function SmartPlanner() {
             </div>
           </div>
 
-          <div className="sp-flights-wrap">
+          {!flightsCollapsed && <div className="sp-flights-wrap">
             <table className="sp-table sp-flights-table">
               <thead>
                 <tr>
@@ -737,7 +745,7 @@ export default function SmartPlanner() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
 
           {/* Buffers summary */}
           <div className="sp-buffers">

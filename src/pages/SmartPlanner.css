@@ -82,6 +82,23 @@
   gap: 8px;
 }
 
+.sp-collapse-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 4px;
+  transition: color 0.1s;
+  flex-shrink: 0;
+}
+
+.sp-collapse-btn:hover {
+  color: var(--accent);
+}
+
 /* ── Start options ──────────────────────────────────────────────────────── */
 
 .sp-start-options {

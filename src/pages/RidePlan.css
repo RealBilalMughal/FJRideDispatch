@@ -103,6 +103,7 @@
   z-index: 2;
 }
 
+
 /* ── Row tinting ──────────────────────────────────────────────────── */
 .rp-plan-table .data-table tbody tr.rp-row-followed td {
   background: color-mix(in srgb, var(--success, #1a7f37) 7%, transparent);

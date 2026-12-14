@@ -49,7 +49,7 @@ async function getActiveKey(): Promise<OrsKey | null> {
   try {
     const rows = await dbGet('/ors_api_keys?is_active=eq.true&select=id,api_key&limit=1') as OrsKey[]
     return Array.isArray(rows) && rows.length ? rows[0] : null
-  } catch { return null }
+  } catch (_e) { return null }
 }
 
 async function switchKey(exhaustedId: string): Promise<OrsKey | null> {
@@ -58,18 +58,19 @@ async function switchKey(exhaustedId: string): Promise<OrsKey | null> {
     if (!nextId) return null
     const rows = await dbGet(`/ors_api_keys?id=eq.${nextId}&select=id,api_key&limit=1`) as OrsKey[]
     return Array.isArray(rows) && rows.length ? rows[0] : null
-  } catch { return null }
+  } catch (_e) { return null }
 }
 
 function incrementUsage(keyId: string) {
-  // Fire-and-forget: don't block the response
-  dbRpc('ors_key_inc', { key_id: keyId }).catch(() => {})
+  dbRpc('ors_key_inc', { key_id: keyId }).catch((_e) => {})
 }
 
 // ── ORS calls ─────────────────────────────────────────────────────────────
+const ORS_BASE_URL = 'https://api.heigit.org/openrouteservice/v2'
+
 async function callOrs(apiKey: string, body: unknown) {
   const r = await fetch(
-    'https://api.openrouteservice.org/v2/directions/driving-car/geojson',
+    `${ORS_BASE_URL}/directions/driving-car/geojson`,
     {
       method: 'POST',
       headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
@@ -78,13 +79,13 @@ async function callOrs(apiKey: string, body: unknown) {
   )
   const text = await r.text()
   let data: unknown
-  try { data = JSON.parse(text) } catch { data = { raw: text } }
+  try { data = JSON.parse(text) } catch (_e) { data = { raw: text } }
   return { ok: r.ok, status: r.status, data }
 }
 
 async function callOrsMatrix(apiKey: string, body: unknown) {
   const r = await fetch(
-    'https://api.openrouteservice.org/v2/matrix/driving-car',
+    `${ORS_BASE_URL}/matrix/driving-car`,
     {
       method: 'POST',
       headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
@@ -93,7 +94,7 @@ async function callOrsMatrix(apiKey: string, body: unknown) {
   )
   const text = await r.text()
   let data: unknown
-  try { data = JSON.parse(text) } catch { data = { raw: text } }
+  try { data = JSON.parse(text) } catch (_e) { data = { raw: text } }
   return { ok: r.ok, status: r.status, data }
 }
 
@@ -101,11 +102,13 @@ async function callOrsMatrix(apiKey: string, body: unknown) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
-  let rawBody: unknown
-  try { rawBody = await req.json() } catch { return json({ error: 'invalid JSON body' }, 400) }
-  const body = rawBody as Record<string, unknown>
+  const bodyJson = await req.json().catch(() => null)
+  if (!bodyJson || typeof bodyJson !== 'object' || Array.isArray(bodyJson)) {
+    return json({ error: 'invalid JSON body' }, 400)
+  }
+  const body = bodyJson as Record<string, unknown>
 
-  const isMatrix = body.type === 'matrix'
+  const isMatrix = body['type'] === 'matrix'
 
   // Resolve key: DB active key → env secret fallback
   let dbKey = await getActiveKey()
@@ -114,8 +117,13 @@ Deno.serve(async (req) => {
 
   if (!keyStr) return json({ error: 'No ORS API key configured' }, 500)
 
-  // Strip internal `type` field before forwarding to ORS
-  const { type: _type, ...orsBody } = body
+  // Strip internal fields and the legacy `radiuses` option. The configured
+  // ORS endpoint rejects `radiuses` with error 6011, so let ORS use its normal
+  // coordinate snapping instead of failing every Directions request.
+  const orsBody: Record<string, unknown> = {}
+  for (const k of Object.keys(body)) {
+    if (k !== 'type' && k !== 'radiuses') orsBody[k] = body[k]
+  }
 
   const call = isMatrix ? callOrsMatrix : callOrs
   let result = await call(keyStr, orsBody)

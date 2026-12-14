@@ -122,6 +122,7 @@ export const DEFAULT_DEADHEAD_BUFFER_MIN = 15
 // duration_min so ETA, end_at and the Pickup-Time auto-suggest all account for
 // it. Per-city override on cities.crew_wait_buffer_min.
 export const DEFAULT_CREW_WAIT_BUFFER_MIN = 5
+export const DEFAULT_CLUB_RIDE_MAX_TRAVEL_MIN = 70
 export const crewWaitMinutes = (block, crewCount, buffer = DEFAULT_CREW_WAIT_BUFFER_MIN) => {
   const n = Number(crewCount) || 0
   const b = Number.isFinite(Number(buffer)) ? Number(buffer) : DEFAULT_CREW_WAIT_BUFFER_MIN

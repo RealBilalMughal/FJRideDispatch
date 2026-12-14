@@ -176,6 +176,26 @@ function groupRouteMin(crewGroup, airport, block, crewWaitBuf, matCtx = null) {
   return mins
 }
 
+// Compare every stop order for this small vehicle group and keep the quickest.
+function bestRouteOrder(crewGroup, airport, block, crewWaitBuf, matCtx) {
+  let best = null
+  const visit = (remaining, ordered) => {
+    if (!remaining.length) {
+      const minutes = groupRouteMin(ordered, airport, block, crewWaitBuf, matCtx)
+      if (!best || minutes < best.minutes) best = { crew: ordered, minutes }
+      return
+    }
+    remaining.forEach((crew, index) => {
+      visit(
+        [...remaining.slice(0, index), ...remaining.slice(index + 1)],
+        [...ordered, crew],
+      )
+    })
+  }
+  visit(crewGroup, [])
+  return best
+}
+
 // Designations that always travel alone — never grouped with others.
 // CP (Captain) and FO (First Officer) are cockpit crew; each gets their own car.
 const SOLO_DESIGS = new Set(['CP', 'FO'])
@@ -186,9 +206,8 @@ function isSolo(c) {
 
 // Split a distance-sorted crew array into spatial proximity groups.
 //
-// Two constraints must BOTH pass for a crew member to join a group:
-//   1. Stop is within maxGroupRadiusKm of the anchor stop (direction filter).
-//   2. Adding the crew keeps total route travel time ≤ maxTravelMin (default 70 min).
+// A crew stop may join when the quickest order keeps the complete route within
+// maxTravelMin. With the default three seats, at most six orders are compared.
 //
 // CP / FO always get their own individual group regardless of proximity.
 // Falls back to simple chunking when airport coords are unavailable.
@@ -229,23 +248,19 @@ export function groupCrew(
           const cLat = c.matched?.lat, cLng = c.matched?.lng
           if (!cLat || !cLng) { remaining.push(c); continue }
 
-          // ① Distance/proximity check
-          if (matCtx && anchor._matIdx != null && c._matIdx != null) {
-            // Use ORS driving time anchor→candidate as proximity filter (25 min one-way)
-            if (matCtx.dur(anchor._matIdx, c._matIdx) > 25) { remaining.push(c); continue }
+          let insertion
+          if (airport) {
+            insertion = bestRouteOrder([...group, c], airport, block, crewWaitBuf, matCtx)
+            if (insertion.minutes > maxTravelMin) {
+              remaining.push(c)
+              continue
+            }
+            group.splice(0, group.length, ...insertion.crew)
           } else {
             const distKmVal = distanceMeters(aLat, aLng, cLat, cLng) / 1000
             if (distKmVal > maxGroupRadiusKm) { remaining.push(c); continue }
+            group.push(c)
           }
-
-          // ② Travel-time check — would adding c keep the route ≤ maxTravelMin?
-          const tentative = [...group, c]
-          const mins = airport
-            ? groupRouteMin(tentative, airport, block, crewWaitBuf, matCtx)
-            : 0
-          if (airport && mins > maxTravelMin) { remaining.push(c); continue }
-
-          group.push(c)
         }
         unassigned.splice(0, unassigned.length, ...remaining)
       }
@@ -265,6 +280,7 @@ const DEFAULT_BUFFERS = {
   return_leg: 10,
   deadhead: 15,
   crew_wait: 5,
+  club_ride_max_travel: 70,
 }
 
 export function getBuffers(city) {
@@ -274,6 +290,7 @@ export function getBuffers(city) {
     return_leg: city?.return_leg_buffer_min ?? DEFAULT_BUFFERS.return_leg,
     deadhead:   city?.deadhead_buffer_min   ?? DEFAULT_BUFFERS.deadhead,
     crew_wait:  city?.crew_wait_buffer_min  ?? DEFAULT_BUFFERS.crew_wait,
+    club_ride_max_travel: city?.club_ride_max_travel_min ?? DEFAULT_BUFFERS.club_ride_max_travel,
   }
 }
 
@@ -499,6 +516,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
 
   for (const g of rideGroups) {
     const car      = g.vehicle ?? ''
+    const adHocCar = g.isAdHocSuggested ? 'Yes' : ''
     const flightNo = g.flightNo
     const flightCode = `${g.from || ''}-${g.to || ''}`
     const tripId   = `${pfx}${String(grpNo).padStart(3, '0')}`
@@ -510,7 +528,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
       if (g.deadhead) {
         const dhCrew = g.crew[0] ? (g.crew[0].matched?.name || g.crew[0].name) : ''
         rows.push(csvRow([
-          date, base, car, '',
+          date, base, car, adHocCar,
           'deadhead', `${tripId}-D`, flightNo, flightCode,
           g.airportName, g.crew[0]?.matched?.stop_name || dhCrew,
           g.deadhead.startTime, g.deadhead.endTime,
@@ -519,7 +537,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
       }
       // 2. Pickup
       rows.push(csvRow([
-        date, base, car, '',
+        date, base, car, adHocCar,
         'pickup', tripId, flightNo, flightCode,
         g.crew[0]?.matched?.stop_name || crewNames([g.crew[0]]),
         g.airportName,
@@ -531,7 +549,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
       const lastCrew = g.crew[g.crew.length - 1]
       // 1. Drop off
       rows.push(csvRow([
-        date, base, car, '',
+        date, base, car, adHocCar,
         'dropoff', tripId, flightNo, flightCode,
         g.airportName,
         lastCrew?.matched?.stop_name || crewNames([lastCrew]),
@@ -542,7 +560,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
       if (g.returnLeg) {
         const rlCrew = lastCrew ? (lastCrew.matched?.name || lastCrew.name) : ''
         rows.push(csvRow([
-          date, base, car, '',
+          date, base, car, adHocCar,
           'return_leg', `${tripId}-R`, flightNo, flightCode,
           lastCrew?.matched?.stop_name || rlCrew,
           g.airportName,
@@ -565,7 +583,7 @@ export function exportPlanCsv(rideGroups, planDate, base = 'LHE') {
 // roster: DB crew array (for coordinate lookup)
 // vehiclePool: DB vehicles (for name suggestions)
 // Returns rideGroups[]
-export async function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 3) {
+export async function generatePlan(flights, cityData, roster, vehiclePool, maxPerCar = 3, groupAssignments = {}) {
   const buffers = getBuffers(cityData)
   const airport = {
     lat: cityData.airport_lat,
@@ -591,23 +609,56 @@ export async function generatePlan(flights, cityData, roster, vehiclePool, maxPe
       { lat: airport.lat, lng: airport.lng },
       ...sorted.map((c) => c.matched ?? { lat: null, lng: null }),
     ]
-    const matData = await travelMatrix(matLocs)
+    // Matrix indexes must match _matIdx exactly. travelMatrix filters invalid
+    // coordinates, so skip the matrix when any stop is missing coordinates.
+    const hasCompleteMatrixCoords = matLocs.every(
+      (point) => Number.isFinite(point.lat) && Number.isFinite(point.lng),
+    )
+    const matData = hasCompleteMatrixCoords ? await travelMatrix(matLocs) : null
     const matCtx = matData ? {
       dur:  (i, j) => (matData.durations[i]?.[j] ?? 1200) / 60,
       dist: (i, j) =>  matData.distances[i]?.[j] ?? 10,
     } : null
 
     // Attach matrix index to each crew member (airport = 0, crew[k] = k+1)
-    const sortedWithIdx = sorted.map((c, k) => ({ ...c, _matIdx: k + 1 }))
+    const sortedWithIdx = sorted.map((c, k) => ({
+      ...c,
+      ...(hasCompleteMatrixCoords ? { _matIdx: k + 1 } : {}),
+    }))
 
     // Group by proximity + travel-time cap (≤70 min route per vehicle)
-    const groups = groupCrew(sortedWithIdx, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait, 70, matCtx)
+    const assignedGroups = groupAssignments[flight.flightNo]
+    let groups
+    const manualCrew = new Set()
+    if (Array.isArray(assignedGroups)) {
+      const crewByKey = new Map(sortedWithIdx.map((crew) => [
+        crew.matched?.id ? `id:${crew.matched.id}` : `name:${String(crew.name || '').trim().toLowerCase()}`,
+        crew,
+      ]))
+      const used = new Set()
+      const manualGroups = assignedGroups.map((keys) => keys
+        .map((key) => crewByKey.get(key))
+        .filter((crew) => crew && !used.has(crew)))
+        .filter((group) => group.length)
+      manualGroups.forEach((group, index) => {
+        const ordered = bestRouteOrder(group, airport, block, buffers.crew_wait, matCtx)
+        manualGroups[index] = ordered.crew
+        ordered.crew.forEach((crew) => {
+          used.add(crew)
+          manualCrew.add(crew)
+        })
+      })
+      const automatic = sortedWithIdx.filter((crew) => !used.has(crew))
+      groups = [...manualGroups, ...groupCrew(automatic, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait, buffers.club_ride_max_travel, matCtx)]
+    } else {
+      groups = groupCrew(sortedWithIdx, maxPerCar, airport.lat, airport.lng, 15, block, buffers.crew_wait, buffers.club_ride_max_travel, matCtx)
+    }
 
     for (const crewGroup of groups) {
       if (block === 'pickup') {
         const ride = calcPickup(crewGroup, airport, flight.etdLoc, buffers, matCtx)
         const firstCrewPt = crewGroup[0]
-          ? { ...(crewGroup[0].matched ?? {}), _matIdx: crewGroup[0]._matIdx }
+          ? { ...crewGroup[0].matched, _matIdx: crewGroup[0]._matIdx }
           : null
         const dh = ride
           ? calcDeadhead(ride.startTime, buffers.deadhead, airport, firstCrewPt, matCtx)
@@ -621,6 +672,7 @@ export async function generatePlan(flights, cityData, roster, vehiclePool, maxPe
           etdLoc: flight.etdLoc,
           etaLoc: flight.etaLoc,
           crew: crewGroup,
+          isManualAssignment: crewGroup.some((crew) => manualCrew.has(crew)),
           ride,
           deadhead: dh,
           airportName,
@@ -630,7 +682,7 @@ export async function generatePlan(flights, cityData, roster, vehiclePool, maxPe
         const ride = calcDropoff(crewGroup, airport, flight.etaLoc, buffers, matCtx)
         const lastCrew = crewGroup[crewGroup.length - 1]
         const lastCrewPt = lastCrew
-          ? { ...(lastCrew.matched ?? {}), _matIdx: lastCrew._matIdx }
+          ? { ...lastCrew.matched, _matIdx: lastCrew._matIdx }
           : null
         const rl = ride
           ? calcReturnLeg(ride.endTime, buffers.return_leg, lastCrewPt, airport, matCtx)
@@ -644,6 +696,7 @@ export async function generatePlan(flights, cityData, roster, vehiclePool, maxPe
           etdLoc: flight.etdLoc,
           etaLoc: flight.etaLoc,
           crew: crewGroup,
+          isManualAssignment: crewGroup.some((crew) => manualCrew.has(crew)),
           ride,
           returnLeg: rl,
           airportName,

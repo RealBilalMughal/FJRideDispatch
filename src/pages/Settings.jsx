@@ -9,6 +9,7 @@ import {
   DEFAULT_CHECKIN_BUFFER_MIN,
   DEFAULT_CHECKOUT_BUFFER_MIN,
   DEFAULT_CREW_WAIT_BUFFER_MIN,
+  DEFAULT_CLUB_RIDE_MAX_TRAVEL_MIN,
   DEFAULT_DEADHEAD_BUFFER_MIN,
   DEFAULT_RETURN_LEG_BUFFER_MIN,
 } from '../lib/rideRoute'
@@ -310,6 +311,7 @@ function RideBufferTimePanel() {
   const [returnLeg, setReturnLeg] = useState('')
   const [deadhead, setDeadhead] = useState('')
   const [crewWait, setCrewWait] = useState('')
+  const [clubRideMaxTravel, setClubRideMaxTravel] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -334,6 +336,7 @@ function RideBufferTimePanel() {
     setReturnLeg(city?.return_leg_buffer_min ?? DEFAULT_RETURN_LEG_BUFFER_MIN)
     setDeadhead(city?.deadhead_buffer_min ?? DEFAULT_DEADHEAD_BUFFER_MIN)
     setCrewWait(city?.crew_wait_buffer_min ?? DEFAULT_CREW_WAIT_BUFFER_MIN)
+    setClubRideMaxTravel(city?.club_ride_max_travel_min ?? DEFAULT_CLUB_RIDE_MAX_TRAVEL_MIN)
     setErr('')
     setEditing(true)
   }
@@ -352,11 +355,13 @@ function RideBufferTimePanel() {
     const rl = Number(returnLeg)
     const dh = Number(deadhead)
     const cw = Number(crewWait)
+    const clubTravel = Number(clubRideMaxTravel)
     if (!Number.isFinite(ci) || ci < 0) return setErr('Check-in buffer must be a number of minutes')
     if (!Number.isFinite(co) || co < 0) return setErr('Check-out buffer must be a number of minutes')
     if (!Number.isFinite(rl) || rl < 0) return setErr('Return Leg buffer must be a number of minutes')
     if (!Number.isFinite(dh) || dh < 0) return setErr('Deadhead buffer must be a number of minutes')
     if (!Number.isFinite(cw) || cw < 0) return setErr('Crew wait buffer must be a number of minutes')
+    if (!Number.isFinite(clubTravel) || clubTravel < 1) return setErr('Club ride travel time must be at least 1 minute')
     setBusy(true)
     const { error } = await supabase
       .from('cities')
@@ -366,6 +371,7 @@ function RideBufferTimePanel() {
         return_leg_buffer_min: Math.round(rl),
         deadhead_buffer_min: Math.round(dh),
         crew_wait_buffer_min: Math.round(cw),
+        club_ride_max_travel_min: Math.round(clubTravel),
       })
       .eq('id', Number(cityId))
     setBusy(false)
@@ -497,6 +503,15 @@ function RideBufferTimePanel() {
                 <div className="field" />
               </div>
 
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="bf-club">Club ride max travel time (min)</label>
+                  <input id="bf-club" type="number" min="1" className="input" value={clubRideMaxTravel} onChange={(e) => setClubRideMaxTravel(e.target.value)} />
+                  <span className="field-hint">Smart Planner groups crew only while the estimated driving route stays within this time.</span>
+                </div>
+                <div className="field" />
+              </div>
+
               <div className="modal-actions">
                 <button type="button" className="btn btn-ghost btn-square" onClick={cancel}>
                   Cancel
@@ -537,6 +552,10 @@ function RideBufferTimePanel() {
                 <span className="view-value">
                   {city?.crew_wait_buffer_min ?? DEFAULT_CREW_WAIT_BUFFER_MIN} min
                 </span>
+              </div>
+              <div className="view-row">
+                <span className="view-label">Club ride max travel time</span>
+                <span className="view-value">{city?.club_ride_max_travel_min ?? DEFAULT_CLUB_RIDE_MAX_TRAVEL_MIN} min</span>
               </div>
             </div>
           )}

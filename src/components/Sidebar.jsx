@@ -46,6 +46,7 @@ const NAV_SECTIONS = [
       { to: '/tracker', label: 'Tracker', icon: Satellite, page: 'rides' },
       { to: '/reports', label: 'Reports', icon: BarChart3, page: ['rides', 'ride_plan'] },
       { to: '/smart-planner', label: 'Smart Planner', icon: Bot, page: 'ride_plan' },
+      { to: '/route-planner-manual', label: 'Manual Planner', icon: MapPinned, page: 'ride_plan' },
     ],
   },
   {

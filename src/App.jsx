@@ -24,6 +24,7 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Odometer = lazy(() => import('./pages/Odometer'))
 const CrewMap = lazy(() => import('./pages/CrewMap'))
 const SmartPlanner = lazy(() => import('./pages/SmartPlanner'))
+const RoutePlannerManual = lazy(() => import('./pages/RoutePlannerManual'))
 const Profile = lazy(() => import('./pages/Profile'))
 const DriverPublicProfile = lazy(() => import('./pages/DriverPublicProfile'))
 
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="settings" element={<Settings />} />
           <Route path="odometer" element={<Odometer />} />
           <Route path="smart-planner" element={<SmartPlanner />} />
+          <Route path="route-planner-manual" element={<RoutePlannerManual />} />
           <Route path="profile" element={<Profile />} />
         </Route>
       </Route>

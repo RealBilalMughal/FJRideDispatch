@@ -1704,7 +1704,7 @@ export default function RidePlan() {
   )
 
   const filteredRows = useMemo(() => {
-    return rows.filter((r) => {
+    const visibleRows = rows.filter((r) => {
       if (blockFilter !== 'all' && r.block_type !== blockFilter) return false
       if (statusFilter !== 'all' && r.status !== statusFilter) return false
       if (flightFilter) {
@@ -1717,6 +1717,52 @@ export default function RidePlan() {
       }
       return true
     })
+    // Sort each adjacent Deadhead + Pickup / Dropoff + Return Leg pair as
+    // one unit, anchored to the flight's primary Pickup/Dropoff start time.
+    const visibleIds = new Set(visibleRows.map((row) => row.id))
+    const handled = new Set()
+    const units = []
+    const pairFor = (row, blockType, seq) => rows.find((candidate) => candidate.block_type === blockType
+      && candidate.seq === seq
+      && candidate.city_id === row.city_id
+      && (blockType !== 'deadhead' || !row.car || candidate.car === row.car))
+    const sameCityAdjacent = (candidate, row, blockType, seq) => candidate.block_type === blockType
+      && candidate.seq === seq
+      && candidate.city_id === row.city_id
+
+    for (const row of visibleRows) {
+      if (handled.has(row.id)) continue
+      let orderedSet = [row]
+      let primaryRow = row
+      if (row.block_type === 'pickup') {
+        const deadhead = pairFor(row, 'deadhead', row.seq - 1)
+        if (deadhead) orderedSet = [deadhead, row]
+      } else if (row.block_type === 'dropoff') {
+        const returnLeg = pairFor(row, 'return_leg', row.seq + 1)
+        if (returnLeg) orderedSet = [row, returnLeg]
+      } else if (row.block_type === 'deadhead') {
+        const pickup = rows.find((candidate) => sameCityAdjacent(candidate, row, 'pickup', row.seq + 1)
+          && (!candidate.car || candidate.car === row.car))
+        if (pickup) { orderedSet = [row, pickup]; primaryRow = pickup }
+      } else if (row.block_type === 'return_leg') {
+        const dropoff = rows.find((candidate) => sameCityAdjacent(candidate, row, 'dropoff', row.seq - 1))
+        if (dropoff) { orderedSet = [dropoff, row]; primaryRow = dropoff }
+      }
+
+      orderedSet.forEach((member) => { if (visibleIds.has(member.id)) handled.add(member.id) })
+      const visibleSet = orderedSet.filter((member) => visibleIds.has(member.id))
+      units.push({
+        rows: visibleSet.length ? visibleSet : [row],
+        time: String(primaryRow.start_time || orderedSet.find((member) => member.start_time)?.start_time || '99:99').slice(0, 5),
+        flight: String(primaryRow.flight_no || orderedSet.find((member) => member.flight_no)?.flight_no || ''),
+        seq: Number(orderedSet[0]?.seq ?? Number.MAX_SAFE_INTEGER),
+      })
+    }
+
+    units.sort((a, b) => a.time.localeCompare(b.time)
+      || a.flight.localeCompare(b.flight, undefined, { numeric: true, sensitivity: 'base' })
+      || a.seq - b.seq)
+    return units.flatMap((unit) => unit.rows)
   }, [rows, blockFilter, statusFilter, flightFilter, vehicleFilter])
 
   const hasActiveFilter = blockFilter !== 'all' || statusFilter !== 'all' || flightFilter || vehicleFilter

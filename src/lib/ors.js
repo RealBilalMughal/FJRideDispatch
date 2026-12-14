@@ -51,22 +51,34 @@ export function invalidateOrsKeyCache() {
 const routeCache = new Map()
 const coordKey = (coords) => coords.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join(';')
 
-async function fetchRoute(clean) {
+async function fetchRoute(clean, { strict = false } = {}) {
   try {
     const { data, error } = await supabase.functions.invoke('ors-route', {
       body: {
         coordinates: clean,
-        radiuses: clean.map(() => -1),
         preference: 'fastest',
       },
     })
     if (error) {
       console.error('[ORS] edge function error:', error)
+      let detail = error.message || 'Edge Function request failed'
+      const context = error.context
+      if (context && typeof context.clone === 'function') {
+        const payload = await context.clone().json().catch(() => null)
+        detail = payload?.error?.message || payload?.message || payload?.error || detail
+        if (typeof detail !== 'string') detail = JSON.stringify(detail)
+      }
+      const failure = new Error(`ORS directions request failed: ${detail}`)
+      if (strict) throw failure
       return null
     }
     const feat = data?.features?.[0]
     const sum = feat?.properties?.summary
-    if (!sum) { console.error('[ORS] Unexpected response shape:', data); return null }
+    if (!sum) {
+      console.error('[ORS] Unexpected response shape:', data)
+      if (strict) throw new Error(`ORS returned no route geometry: ${data?.error?.message || data?.message || 'unexpected response'}`)
+      return null
+    }
     const line = (feat.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng])
     return {
       distanceKm: Math.round((sum.distance / 1000) * 100) / 100,
@@ -75,26 +87,35 @@ async function fetchRoute(clean) {
     }
   } catch (e) {
     console.error('[ORS] fetch error:', e)
+    if (strict) throw e
     return null
   }
 }
 
 // coords: [[lng, lat], ...] in visiting order (>= 2 points, all finite).
 // -> { distanceKm, durationMin, line: [[lat, lng], ...] } | null
-export async function routeInfo(coords) {
+export async function routeInfo(coords, { strict = false } = {}) {
   const clean = (coords || []).filter(
     (c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]),
   )
   if (clean.length < 2) return null
-  if (!(await isOrsReady())) return null
+  if (!(await isOrsReady())) {
+    if (strict) throw new Error('No active ORS API key is available for road geometry.')
+    return null
+  }
   const key = coordKey(clean)
   if (routeCache.has(key)) return routeCache.get(key)
-  const p = fetchRoute(clean)
+  const p = fetchRoute(clean, { strict })
   routeCache.set(key, p)
-  const result = await p
-  if (result == null) routeCache.delete(key)
-  else routeCache.set(key, result)
-  return result
+  try {
+    const result = await p
+    if (result == null) routeCache.delete(key)
+    else routeCache.set(key, result)
+    return result
+  } catch (error) {
+    routeCache.delete(key)
+    throw error
+  }
 }
 
 // Travel-time + distance matrix for a list of locations (one ORS call).
@@ -110,10 +131,9 @@ export async function travelMatrix(locations) {
     const { data, error } = await supabase.functions.invoke('ors-route', {
       body: {
         type: 'matrix',
-        locations: valid.map((l) => [l.lng, l.lat]),  // ORS uses [lng, lat]
+        locations: valid.map((l) => [l.lng, l.lat]),
         metrics: ['duration', 'distance'],
         units: 'km',
-        radiuses: valid.map(() => -1),
       },
     })
     if (error || !data?.durations) {

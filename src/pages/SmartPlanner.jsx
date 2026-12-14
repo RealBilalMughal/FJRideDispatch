@@ -529,7 +529,7 @@ function loadSaved(activeCityId) {
 }
 
 export default function SmartPlanner() {
-  const { cityId, allCities } = useCity()
+  const { cityId, allCities, allowedCities } = useCity()
 
   const activeCityId = cityId ?? allCities?.[0]?.id
 
@@ -538,6 +538,8 @@ export default function SmartPlanner() {
   const [planDate, setPlanDate]     = useState(() => loadSaved(activeCityId)?.planDate ?? pkToday())
   const [flights, setFlights]       = useState(() => loadSaved(activeCityId)?.flights ?? [])
   const [generated, setGenerated]   = useState(() => loadSaved(activeCityId)?.generated ?? null)
+  const [generatedByAirport, setGeneratedByAirport] = useState(() => loadSaved(activeCityId)?.generatedByAirport ?? {})
+  const [activeAirportCode, setActiveAirportCode] = useState(() => loadSaved(activeCityId)?.activeAirportCode ?? '')
   const [step, setStep]             = useState(() => loadSaved(activeCityId)?.step ?? 'upload')
   const [roster, setRoster]         = useState([])
   const [vehicles, setVehicles]     = useState([])
@@ -547,15 +549,37 @@ export default function SmartPlanner() {
   const [crewModalOpen, setCrewModalOpen] = useState(false)
   const [flightsCollapsed, setFlightsCollapsed] = useState(false)
 
-  const activeCityData = cityData ?? allCities?.find((c) => c.id === activeCityId)
+  const airportTabs = useMemo(() => {
+    const airportCodes = new Set((flights || []).flatMap((flight) => [
+      String(flight.from || '').trim().toUpperCase(),
+      String(flight.to || '').trim().toUpperCase(),
+    ]))
+    return (allowedCities || []).map((city) => ({
+      city,
+      code: String(city.airport_name || '').trim().slice(0, 3).toUpperCase(),
+    })).filter(({ code }) => code && airportCodes.has(code))
+  }, [allowedCities, flights])
+  const selectedAirport = airportTabs.find(({ code }) => code === activeAirportCode)
+    || airportTabs.find(({ city }) => city.id === activeCityId)
+    || airportTabs[0]
+  const planningCityId = selectedAirport?.city.id ?? activeCityId
+  const activeCityData = cityData?.id === planningCityId
+    ? cityData
+    : selectedAirport?.city ?? allCities?.find((c) => c.id === planningCityId)
+  const airportFlights = selectedAirport
+    ? flights.filter((flight) => [flight.from, flight.to].some((code) => String(code || '').trim().toUpperCase() === selectedAirport.code))
+    : flights
+  const visibleGenerated = selectedAirport
+    ? (generatedByAirport[selectedAirport.code] ?? (Object.keys(generatedByAirport).length ? null : generated))
+    : generated
 
   // ── Persist to localStorage whenever key state changes ───────────────────
   useEffect(() => {
     if (!activeCityId) return
     try {
-      localStorage.setItem(SP_KEY, JSON.stringify({ cityId: activeCityId, planDate, flights, generated, step }))
+      localStorage.setItem(SP_KEY, JSON.stringify({ cityId: activeCityId, planDate, flights, generated, generatedByAirport, activeAirportCode, step }))
     } catch { /* storage full — ignore */ }
-  }, [activeCityId, planDate, flights, generated, step])
+  }, [activeCityId, planDate, flights, generated, generatedByAirport, activeAirportCode, step])
 
   // ── When topbar city changes, clear stale city cache + saved plan ─────────
   useEffect(() => {
@@ -590,23 +614,32 @@ export default function SmartPlanner() {
     if (cityRes.data)  setCityData(cityRes.data)
   }, [])
 
+  useEffect(() => {
+    if (planningCityId && planningCityId !== activeCityId) loadRoster(planningCityId)
+  }, [planningCityId, activeCityId, loadRoster])
+
   // ── Drawer: proceed with verified flights ────────────────────────────────
   const handleDrawerProceed = useCallback(async (parsedFlights) => {
     setFlights(parsedFlights)
     setGenerated(null)
+    setGeneratedByAirport({})
+    const parsedCodes = new Set(parsedFlights.flatMap((flight) => [flight.from, flight.to].map((code) => String(code || '').trim().toUpperCase())))
+    const preferredAirport = (allowedCities || []).find((city) => parsedCodes.has(String(city.airport_name || '').trim().slice(0, 3).toUpperCase()))
+      || (allowedCities || []).find((city) => city.id === activeCityId)
+    if (preferredAirport) setActiveAirportCode(String(preferredAirport.airport_name || '').trim().slice(0, 3).toUpperCase())
     setStep('flights')
     toast.success(`${parsedFlights.length} flight${parsedFlights.length !== 1 ? 's' : ''} imported`)
-    await loadRoster(activeCityId)
-  }, [activeCityId, loadRoster])
+    await loadRoster(preferredAirport?.id ?? activeCityId)
+  }, [activeCityId, allowedCities, loadRoster])
 
   // ── Generate plan ─────────────────────────────────────────────────────────
   const handleGenerate = async () => {
-    const validFlights = flights.filter((f) => f.flightNo && f.from && f.to && (f.etdLoc || f.etaLoc) && f.crew.length)
+    const validFlights = airportFlights.filter((f) => f.flightNo && f.from && f.to && (f.etdLoc || f.etaLoc) && f.crew.length)
     if (!validFlights.length) {
       toast.error('No valid flights – add Flight No, From/To, time, and at least one crew member')
       return
     }
-    if (!activeCityData) {
+    if (!activeCityData || !planningCityId) {
       toast.error('City data not loaded — please wait a moment and retry')
       return
     }
@@ -616,12 +649,16 @@ export default function SmartPlanner() {
       // Full city row (with airport_lat/lng + buffers) is loaded by loadRoster.
       // Only fetch again if somehow missing (e.g. manual entry path, no import).
       let city = activeCityData
-      if (!city?.checkin_buffer_min) {
-        const { data } = await supabase.from('cities').select('*').eq('id', activeCityId).maybeSingle()
+      if (city?.id !== planningCityId || city?.airport_lat == null) {
+        const { data } = await supabase.from('cities').select('*').eq('id', planningCityId).maybeSingle()
         if (data) { city = data; setCityData(data) }
       }
 
-      const groups = await generatePlan(validFlights, city, roster, vehicles)
+      const [crewRes, vehicleRes] = await Promise.all([
+        supabase.from('crew').select('id,name,contact,employee_no,stop_name,stop_lat,stop_lng,city_id').eq('city_id', planningCityId).eq('is_active', true),
+        supabase.from('vehicles').select('id,vehicle_no,city_id').eq('city_id', planningCityId).eq('is_active', true),
+      ])
+      const groups = await generatePlan(validFlights, city, crewRes.data ?? [], vehicleRes.data ?? [])
       // Sort by flight time (ETD for pickup, ETA for dropoff).
       // Treat 00:00–05:59 as "after midnight" (add 1440 min) so night flights
       // (22:00–23:59) appear before after-midnight arrivals (00:30, 01:00 etc.)
@@ -634,6 +671,7 @@ export default function SmartPlanner() {
         return tA - tB
       })
       setGenerated(groups)
+      if (selectedAirport) setGeneratedByAirport((previous) => ({ ...previous, [selectedAirport.code]: groups }))
       setStep('plan')
       toast.success(`Plan generated: ${groups.length} ride group${groups.length !== 1 ? 's' : ''}`)
     } catch (err) {
@@ -653,16 +691,24 @@ export default function SmartPlanner() {
       return { ...f, crew: filtered }
     }))
     setGenerated(null)
+    if (selectedAirport) setGeneratedByAirport((previous) => ({ ...previous, [selectedAirport.code]: null }))
     toast.success(keySet.size === 1 ? 'Crew member removed from all flights' : `${keySet.size} crew members removed from all flights`)
-  }, [roster])
+  }, [roster, selectedAirport])
 
   // ── Export CSV ─────────────────────────────────────────────────────────────
   const handleExport = () => {
-    if (!generated?.length) return
-    const csv = exportPlanCsv(generated, planDate, activeCityData?.airport_name?.slice(0, 3) || 'LHE')
-    const filename = `ride-plan-${planDate}.csv`
+    if (!visibleGenerated?.length) return
+    const csv = exportPlanCsv(visibleGenerated, planDate, selectedAirport?.code || activeCityData?.airport_name?.slice(0, 3) || 'LHE')
+    const filename = `ride-plan-${selectedAirport?.code || 'city'}-${planDate}.csv`
     downloadCsv(filename, csv)
     toast.success('CSV downloaded — upload it to Ride Plan page')
+  }
+
+  const handleDeleteGeneratedPlan = () => {
+    setGenerated(null)
+    if (selectedAirport) setGeneratedByAirport((previous) => ({ ...previous, [selectedAirport.code]: null }))
+    setStep('flights')
+    toast.success('Generated plan deleted. You can adjust the flights and generate again.')
   }
 
   const buffers = getBuffers(activeCityData)
@@ -697,11 +743,11 @@ export default function SmartPlanner() {
             </button>
           )}
           {step !== 'upload' && (
-            <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null); localStorage.removeItem(SP_KEY) }}>
+            <button className="btn btn-sm" onClick={() => { setStep('upload'); setFlights([]); setGenerated(null); setGeneratedByAirport({}); setActiveAirportCode(''); localStorage.removeItem(SP_KEY) }}>
               <RefreshCw size={13}/> New Plan
             </button>
           )}
-          {generated?.length > 0 && (
+          {visibleGenerated?.length > 0 && (
             <button className="btn btn-primary btn-sm" onClick={handleExport}>
               <Download size={13}/> Export Ride Plan CSV
             </button>
@@ -735,15 +781,28 @@ export default function SmartPlanner() {
       {/* ── Step 2: Flights table ──────────────────────────────────────────── */}
       {step !== 'upload' && (
         <section className="sp-section">
+          {airportTabs.length > 1 && <div className="sp-section-actions" role="tablist" aria-label="Airport plans">
+            {airportTabs.map(({ code, city }) => (
+              <button key={code} type="button" role="tab" aria-selected={selectedAirport?.code === code}
+                className={`btn btn-sm${selectedAirport?.code === code ? ' btn-primary' : ''}`}
+                onClick={() => {
+                  setActiveAirportCode(code)
+                  setGenerated(generatedByAirport[code] ?? null)
+                  setStep(generatedByAirport[code]?.length ? 'plan' : 'flights')
+                }}>
+                {code} · {city.name}
+              </button>
+            ))}
+          </div>}
           <div className="sp-section-head">
-            <button
+            {step !== 'plan' && <button
               className="sp-collapse-btn"
               onClick={() => setFlightsCollapsed((v) => !v)}
               title={flightsCollapsed ? 'Expand flights' : 'Collapse flights'}
             >
               {flightsCollapsed ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}
-            </button>
-            <h2 className="sp-section-title">Flights <span className="sp-count">({flights.length})</span></h2>
+            </button>}
+            <h2 className="sp-section-title">{selectedAirport?.code ? `${selectedAirport.code} Flights` : 'Flights'} <span className="sp-count">({airportFlights.length})</span></h2>
             <div className="sp-section-actions">
               <button className="btn btn-sm" onClick={() => setDrawerOpen(true)}>
                 <FileText size={13}/> Re-import
@@ -770,7 +829,7 @@ export default function SmartPlanner() {
                 </tr>
               </thead>
               <tbody>
-                {flights.map((f, i) => (
+                {airportFlights.map((f, i) => (
                   <FlightRow
                     key={f.id}
                     flight={f}
@@ -795,20 +854,38 @@ export default function SmartPlanner() {
             <span className="sp-buf-item">Crew Wait: <strong>{buffers.crew_wait} min</strong></span>
           </div>
 
-          <button className="btn btn-primary" onClick={handleGenerate} disabled={loading || !flights.length}>
+          <button className="btn btn-primary" onClick={handleGenerate} disabled={loading || !airportFlights.length}>
             {loading ? 'Generating…' : 'Generate Ride Plan'}
           </button>
         </section>
       )}
 
       {/* ── Step 3: Generated plan ─────────────────────────────────────────── */}
-      {step === 'plan' && generated?.length > 0 && (
+      {step === 'plan' && visibleGenerated?.length > 0 && (
         <section className="sp-section">
+          {airportTabs.length > 1 && <div className="sp-section-actions" role="tablist" aria-label="Airport plans">
+            {airportTabs.map(({ code, city }) => (
+              <button key={code} type="button" role="tab" aria-selected={selectedAirport?.code === code}
+                className={`btn btn-sm${selectedAirport?.code === code ? ' btn-primary' : ''}`}
+                onClick={() => {
+                  setActiveAirportCode(code)
+                  setGenerated(generatedByAirport[code] ?? null)
+                  setStep(generatedByAirport[code]?.length ? 'plan' : 'flights')
+                }}>
+                {code} · {city.name}
+              </button>
+            ))}
+          </div>}
           <div className="sp-section-head">
-            <h2 className="sp-section-title">Generated Plan <span className="sp-count">({generated.length} rides · {generated.reduce((n, g) => n + 1 + (g.deadhead || g.returnLeg ? 1 : 0), 0)} rows)</span></h2>
-            <button className="btn btn-primary btn-sm" onClick={handleExport}>
-              <Download size={13}/> Export Ride Plan CSV
-            </button>
+            <h2 className="sp-section-title">{selectedAirport?.code || ''} Generated Plan <span className="sp-count">({visibleGenerated.length} rides · {visibleGenerated.reduce((n, g) => n + 1 + (g.deadhead || g.returnLeg ? 1 : 0), 0)} rows)</span></h2>
+            <div className="sp-section-actions">
+              <button className="btn btn-sm" onClick={handleDeleteGeneratedPlan}>
+                <Trash2 size={13}/> Delete Plan
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={handleExport}>
+                <Download size={13}/> Export Ride Plan CSV
+              </button>
+            </div>
           </div>
 
           <div className="sp-flights-wrap">
@@ -838,7 +915,7 @@ export default function SmartPlanner() {
                   let seq = 1
                   let grpSeq = 1
                   let lastFlight = null
-                  return generated.flatMap((g) => {
+                  return visibleGenerated.flatMap((g) => {
                     const dividers = []
                     if (g.flightNo !== lastFlight) {
                       const time = g.block === 'pickup' ? g.etdLoc : g.etaLoc

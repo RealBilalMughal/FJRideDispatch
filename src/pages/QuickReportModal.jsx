@@ -3,11 +3,19 @@ import { GripVertical, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/useAuth'
+import ConfirmDialog from '../components/ConfirmDialog'
 import Modal from '../components/Modal'
 import SearchSelect from '../components/SearchSelect'
 import RouteMap from '../components/RouteMap'
-import { blockExtraKm, buildRoutePoints, routeComplete } from '../lib/rideRoute'
+import {
+  blockExtraKm,
+  buildRoutePoints,
+  DEFAULT_DEADHEAD_BUFFER_MIN,
+  DEFAULT_RETURN_LEG_BUFFER_MIN,
+  routeComplete,
+} from '../lib/rideRoute'
 import { routeInfo } from '../lib/ors'
+import { parseTime } from '../lib/time'
 
 const NO_REASON_OPTIONS = [
   'CP/FO Not Sharing Car',
@@ -25,6 +33,14 @@ const NO_REASON_OPTIONS = [
   'Completed with Off load',
   'Extra Pickup',
 ]
+
+function addTimeMinutes(value, minutes) {
+  const parsed = parseTime(value)
+  if (!parsed || !Number.isFinite(minutes)) return null
+  const [hours, mins] = parsed.split(':').map(Number)
+  const total = ((hours * 60 + mins + minutes) % 1440 + 1440) % 1440
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}:00`
+}
 
 function initCrew({ row, crew, singleCrewId, editMode }) {
   if (editMode && row.actual_crew_names) {
@@ -52,7 +68,7 @@ function initCrew({ row, crew, singleCrewId, editMode }) {
 
 function initVehicleState({ row, vehicles, editMode }) {
   if (!editMode || !row.actual_vehicle_no) return { mode: 'same', type: 'fleet', fleetId: '', adhoc: '' }
-  const saved = row.actual_vehicle_no
+  const saved = row.actual_vehicle_no || row.actualVehicleNo
   if (saved === (row.car || null)) return { mode: 'same', type: 'fleet', fleetId: '', adhoc: '' }
   const fleet = vehicles.find((v) => v.vehicle_no === saved)
   if (fleet) return { mode: 'different', type: 'fleet', fleetId: fleet.id, adhoc: '' }
@@ -63,23 +79,26 @@ export default function QuickReportModal({
   row, pairedRow, crew, vehicles, cityId, city, rows,
   singleCrewId = null, editMode = false, isNew = false,
   followOnly = false,
-  defaultBufferEnabled = true,
+  bufferKmAllowed = true,
   onDone, onClose,
 }) {
   const { profile } = useAuth()
+  const noFollowMode = !followOnly && (isNew || !editMode || Boolean(row.via_no))
+  const requiresNoDetails = !followOnly && (isNew || !editMode || Boolean(row.via_no))
 
   const [actualCrew, setActualCrew] = useState(() =>
     initCrew({ row, crew, singleCrewId, editMode }),
   )
 
   const initV = initVehicleState({ row, vehicles, editMode })
-  const [vehicleMode, setVehicleMode] = useState(initV.mode)
+  const [vehicleMode, setVehicleMode] = useState(editMode ? initV.mode : '')
   const [vehicleType, setVehicleType] = useState(initV.type)
   const [fleetVehicleId, setFleetVehicleId] = useState(initV.fleetId)
   const [adhocNo, setAdhocNo] = useState(initV.adhoc)
 
-  const [alsoCreatePaired, setAlsoCreatePaired] = useState(false)
-  const [bufferEnabled, setBufferEnabled] = useState(defaultBufferEnabled)
+  const [alsoCreatePaired, setAlsoCreatePaired] = useState(() => Boolean(pairedRow && !isNew))
+  const [bufferEnabled, setBufferEnabled] = useState(false)
+  const [bufferConfirmOpen, setBufferConfirmOpen] = useState(false)
   const [reasons, setReasons] = useState(() =>
     editMode && row.report_reason
       ? row.report_reason.split(', ').filter(Boolean)[0] || ''
@@ -170,26 +189,143 @@ export default function QuickReportModal({
     : {}
   const routePts = buildRoutePoints(row.block_type, null, actualCrew, airport)
 
+  const createMissingPairedRow = async (base) => {
+    if (!alsoCreatePaired || pairedRow || !['pickup', 'dropoff'].includes(row.block_type)) return null
+
+    const isPickup = row.block_type === 'pickup'
+    const pairType = isPickup ? 'deadhead' : 'return_leg'
+    const pairCrew = actualCrew.length
+      ? [isPickup ? actualCrew[0] : actualCrew[actualCrew.length - 1]]
+      : []
+    const pairPoints = buildRoutePoints(pairType, isPickup ? 'airport' : null, pairCrew, airport)
+    const pairInfo = routeComplete(pairPoints)
+      ? await routeInfo(pairPoints.map((point) => [point.lng, point.lat])).catch(() => null)
+      : null
+    const durationMin = pairInfo?.durationMin == null ? null : Number(pairInfo.durationMin)
+    const bufferValue = isPickup ? city?.deadhead_buffer_min : city?.return_leg_buffer_min
+    const bufferMin = bufferValue == null
+      ? (isPickup ? DEFAULT_DEADHEAD_BUFFER_MIN : DEFAULT_RETURN_LEG_BUFFER_MIN)
+      : Number(bufferValue)
+    const stop = pairCrew[0]
+    const airportName = city?.airport_name || 'Airport'
+    const endBaseTime = isPickup ? row.start_time : row.end_time
+    const pairStart = isPickup
+      ? Number.isFinite(durationMin) ? addTimeMinutes(endBaseTime, -bufferMin - durationMin) : null
+      : addTimeMinutes(endBaseTime, bufferMin)
+    const pairEnd = isPickup
+      ? addTimeMinutes(endBaseTime, -bufferMin)
+      : Number.isFinite(durationMin) ? addTimeMinutes(pairStart, durationMin) : null
+    const matchedCrew = (row.crew_matches ?? []).find((match) => match.crew_id === stop?.id)
+    const crewMatch = stop ? (matchedCrew ?? { crew_id: stop.id, name: stop.name }) : null
+    const pairSeq = isPickup ? row.seq : row.seq + 1
+    const cityForInsert = row.city_id ?? cityId
+
+    const { data: rowsToShift, error: shiftQueryError } = await supabase
+      .from('ride_plan_rows')
+      .select('id, seq')
+      .eq('plan_date', row.plan_date)
+      .eq('city_id', cityForInsert)
+      .gt('seq', isPickup ? row.seq - 1 : row.seq)
+    if (shiftQueryError) throw new Error(shiftQueryError.message)
+
+    const insertPayload = {
+      import_id: row.import_id,
+      plan_date: row.plan_date,
+      city_id: cityForInsert,
+      trip_id: `${row.trip_id || row.flight_no || row.id}${isPickup ? '-D' : '-R'}`,
+      block_type: pairType,
+      car: row.car,
+      is_adhoc_car: row.is_adhoc_car ?? false,
+      flight_no: row.flight_no,
+      origin: isPickup ? airportName : stop?.stop_name || stop?.name || null,
+      destination: isPickup ? stop?.stop_name || stop?.name || null : airportName,
+      start_time: pairStart,
+      end_time: pairEnd,
+      planned_km: pairInfo?.distanceKm == null ? null : Number(pairInfo.distanceKm),
+      crew_count: 0,
+      crew_raw: stop?.name || null,
+      crew_matches: crewMatch ? [crewMatch] : [],
+      matched_flight_id: row.matched_flight_id,
+      matched_vehicle_id: row.matched_vehicle_id,
+      status: 'pending',
+      via_no: base.via_no ?? false,
+      skip_reason: base.skip_reason ?? null,
+      actual_crew_names: stop?.name || null,
+      actual_vehicle_no: base.actual_vehicle_no ?? null,
+      actual_km: pairInfo?.distanceKm ?? null,
+      report_reason: base.report_reason ?? null,
+      report_remarks: base.report_remarks ?? null,
+      reported_by_name: base.reported_by_name ?? null,
+      reported_at: base.reported_at ?? null,
+      seq: pairSeq,
+    }
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('ride_plan_rows')
+      .insert(insertPayload)
+      .select('id')
+      .single()
+    if (insertError) throw new Error(insertError.message)
+
+    const idsToShift = (rowsToShift ?? [])
+      .sort((a, b) => b.seq - a.seq)
+    const shifted = await Promise.all(idsToShift.map((existing) =>
+      supabase.from('ride_plan_rows').update({ seq: existing.seq + 1 }).eq('id', existing.id),
+    ))
+    const shiftError = shifted.find((result) => result.error)?.error
+    if (shiftError) {
+      await supabase.from('ride_plan_rows').delete().eq('id', inserted.id)
+      throw new Error(shiftError.message)
+    }
+
+    return { id: inserted.id, actualKm: pairInfo?.distanceKm ?? null, crewName: stop?.name || null }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!followOnly && !reasons) {
+    if (requiresNoDetails && !reasons) {
       toast.error('Select a reason')
+      return
+    }
+    if (requiresNoDetails && !remarks.trim()) {
+      toast.error('Enter remarks')
+      return
+    }
+    const vehicleNo = resolvedVehicleNo()
+    if (!vehicleNo) {
+      toast.error(vehicleMode === 'different' && vehicleType === 'fleet'
+        ? 'Select the actual vehicle'
+        : 'Select an actual vehicle')
       return
     }
     setBusy(true)
 
     const crewNames = actualCrew.map((c) => c.name).join(', ') || null
-    const vehicleNo = resolvedVehicleNo()
     if (followOnly) {
+      let insertedPair
+      try {
+        insertedPair = await createMissingPairedRow({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo })
+      } catch (error) {
+        setBusy(false)
+        toast.error(`Could not create paired leg: ${error.message}`)
+        return
+      }
       const updates = [
         supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: row.planned_km ?? null }).eq('id', row.id),
-        ...(pairedRow ? [supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: pairedRow.planned_km ?? null }).eq('id', pairedRow.id)] : []),
+        ...(pairedRow && alsoCreatePaired ? [supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: pairedRow.planned_km ?? null }).eq('id', pairedRow.id)] : []),
       ]
       const results = await Promise.all(updates)
       const error = results.find((result) => result.error)?.error
+      if (!error && insertedPair) {
+        const { error: pairedUpdateError } = await supabase.from('ride_plan_rows').update({
+          status: 'followed', via_no: false, actual_vehicle_no: vehicleNo,
+          actual_crew_names: insertedPair.crewName, actual_km: insertedPair.actualKm,
+        }).eq('id', insertedPair.id)
+        if (pairedUpdateError) { setBusy(false); toast.error(`Main row followed, but paired leg failed: ${pairedUpdateError.message}`); return }
+      }
       setBusy(false)
       if (error) { toast.error(error.message || 'Could not mark as followed'); return }
-      toast.success(pairedRow ? 'Followed (+ paired row)' : 'Followed')
+      toast.success(pairedRow && alsoCreatePaired ? 'Followed (+ paired leg)' : 'Followed')
       onDone()
       return
     }
@@ -198,15 +334,15 @@ export default function QuickReportModal({
     const extraKm = bufferEnabled ? blockExtraKm(row.block_type, city) : 0
     const kmVal = routeData?.distanceKm != null
       ? parseFloat((routeData.distanceKm + extraKm).toFixed(2))
-      : manualKm !== '' ? parseFloat(Number(manualKm).toFixed(2)) : null
+      : manualKm !== '' ? parseFloat((Number(manualKm) + extraKm).toFixed(2)) : null
 
     const base = {
       status: 'followed',
-      via_no: true,
+      via_no: editMode ? Boolean(row.via_no) : true,
       actual_crew_names: crewNames,
       actual_vehicle_no: vehicleNo,
       actual_km: kmVal,
-      report_reason: reasons,
+      report_reason: reasons || null,
       report_remarks: remarks.trim() || null,
       reported_by_name: reporter || null,
       reported_at: now,
@@ -312,6 +448,14 @@ export default function QuickReportModal({
     }
 
     // ── editMode: UPDATE existing row ──
+    let insertedPair
+    try {
+      insertedPair = await createMissingPairedRow(base)
+    } catch (error) {
+      setBusy(false)
+      toast.error(`Could not create paired leg: ${error.message}`)
+      return
+    }
     const { error: e1 } = await supabase
       .from('ride_plan_rows')
       .update(base)
@@ -320,8 +464,15 @@ export default function QuickReportModal({
     if (e1) { toast.error('Save failed: ' + e1.message); setBusy(false); return }
 
     // Update paired row silently with same data
-    if (pairedRow) {
-      await supabase.from('ride_plan_rows').update({ ...base }).eq('id', pairedRow.id)
+    if (pairedRow && (editMode || alsoCreatePaired)) {
+      const { error: pairedError } = await supabase.from('ride_plan_rows').update({ ...base }).eq('id', pairedRow.id)
+      if (pairedError) { toast.error('Main row saved, but paired leg failed: ' + pairedError.message); setBusy(false); return }
+    }
+    if (insertedPair) {
+      const { error: pairedError } = await supabase.from('ride_plan_rows').update({
+        ...base, actual_crew_names: insertedPair.crewName, actual_km: insertedPair.actualKm,
+      }).eq('id', insertedPair.id)
+      if (pairedError) { toast.error('Main row saved, but paired leg failed: ' + pairedError.message); setBusy(false); return }
     }
 
     toast.success(editMode ? 'Report updated' : 'Report saved')
@@ -340,6 +491,7 @@ export default function QuickReportModal({
     : `Report · ${blockLabel} · ${row.flight_no || '—'}`
 
   return (
+    <>
     <Modal
       open
       width={followOnly ? 'min(560px, 97vw)' : 'min(860px, 97vw)'}
@@ -403,7 +555,11 @@ export default function QuickReportModal({
                 <input
                   type="checkbox"
                   checked={bufferEnabled}
-                  onChange={(e) => setBufferEnabled(e.target.checked)}
+                  disabled={noFollowMode || !bufferKmAllowed}
+                  onChange={(e) => {
+                    if (e.target.checked) setBufferConfirmOpen(true)
+                    else setBufferEnabled(false)
+                  }}
                 />
                 Buffer KM
               </label>
@@ -461,23 +617,35 @@ export default function QuickReportModal({
             />
           </div>
 
-          {/* ── Also create Return Leg / Deadhead (isNew only) ── */}
-          {isNew && pairedRow && (
+          {/* ── Keep the companion Deadhead / Return Leg action optional ── */}
+          {(pairedRow || (!isNew && ['pickup', 'dropoff'].includes(row.block_type))) && (
             <div className="field">
-              <label className="qrm-radio" style={{ fontWeight: 500 }}>
-                <input
-                  type="checkbox"
-                  checked={alsoCreatePaired}
-                  onChange={(e) => setAlsoCreatePaired(e.target.checked)}
-                />
-                {row.block_type === 'pickup' ? 'Also create Deadhead' : 'Also create Return Leg'}
-              </label>
+              {editMode && pairedRow
+                ? <span className="field-hint">{row.block_type === 'pickup' ? 'Deadhead' : 'Return Leg'} will also update automatically.</span>
+                : (
+                  <label className="qrm-radio" style={{ fontWeight: 500 }}>
+                    <input
+                      type="checkbox"
+                      checked={alsoCreatePaired}
+                      onChange={(e) => setAlsoCreatePaired(e.target.checked)}
+                    />
+                    {isNew
+                      ? row.block_type === 'pickup' ? 'Also create Deadhead' : 'Also create Return Leg'
+                      : followOnly
+                        ? `${pairedRow ? 'Also follow' : 'Create & follow'} ${row.block_type === 'pickup' ? 'Deadhead' : 'Return Leg'}`
+                        : editMode
+                          ? `Create & update ${row.block_type === 'pickup' ? 'Deadhead' : 'Return Leg'}`
+                          : `${pairedRow ? 'Also mark' : 'Create & mark'} ${row.block_type === 'pickup' ? 'Deadhead' : 'Return Leg'} as No`}
+                  </label>
+                )}
             </div>
           )}
 
           {/* ── Actual Vehicle ── */}
           <div className="field">
-            <label>{followOnly ? 'Vehicle' : 'Actual vehicle'}</label>
+            <label>
+              {followOnly ? 'Vehicle' : 'Actual vehicle'} <span style={{ color: 'var(--danger)' }}>*</span>
+            </label>
             <div className="qrm-radio-row">
               <label className="qrm-radio">
                 <input
@@ -542,7 +710,7 @@ export default function QuickReportModal({
           {/* ── Reason ── */}
           <div className="field" hidden={followOnly}>
             <label>
-              Reason <span style={{ color: 'var(--danger)' }}>*</span>
+              Reason {requiresNoDetails && <span style={{ color: 'var(--danger)' }}>*</span>}
             </label>
             <select className="input" value={reasons} onChange={(e) => setReasons(e.target.value)}>
               <option value="">— Select reason —</option>
@@ -554,7 +722,11 @@ export default function QuickReportModal({
 
           {/* ── Remarks ── */}
           <div className="field" hidden={followOnly}>
-            <label>Remarks <span className="field-hint">(optional)</span></label>
+            <label>
+              Remarks {requiresNoDetails
+                ? <span style={{ color: 'var(--danger)' }}>*</span>
+                : <span className="field-hint">(optional)</span>}
+            </label>
             <textarea
               className="textarea"
               rows={3}
@@ -577,5 +749,14 @@ export default function QuickReportModal({
 
       </form>
     </Modal>
+    <ConfirmDialog
+      open={bufferConfirmOpen}
+      title="Add Buffer KM?"
+      message={`Confirm to add ${blockExtraKm(row.block_type, city)} km Buffer KM to this ${row.block_type === 'pickup' ? 'Pickup' : 'Drop Off'} ride.`}
+      confirmLabel="Add Buffer KM"
+      onConfirm={() => { setBufferEnabled(true); setBufferConfirmOpen(false) }}
+      onClose={() => setBufferConfirmOpen(false)}
+    />
+    </>
   )
 }

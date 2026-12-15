@@ -1063,7 +1063,7 @@ const RP_TOGGLES = [
   {
     key: 'rpBufferKmEnabled',
     label: 'Buffer KM',
-    description: 'When ON, block extra KM (Pickup / Drop Off buffer) is included in Off-mode actual KM calculations.',
+    description: 'Allows Buffer KM on Ride Plan reports. Each ride starts with it off and asks for confirmation before adding the city buffer.',
     defaultOn: true,
   },
   {

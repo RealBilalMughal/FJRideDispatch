@@ -803,7 +803,7 @@ export default function RidePlan() {
     if (r.block_type === 'pickup') {
       return rows.find(
         (x) => x.block_type === 'deadhead' && x.seq === r.seq - 1 && x.city_id === r.city_id &&
-          (ignoreStatus || x.status === 'pending') && (!r.car || x.car === r.car),
+          (ignoreStatus || x.status === 'pending'),
       ) ?? null
     }
     if (r.block_type === 'dropoff') {
@@ -1353,6 +1353,94 @@ export default function RidePlan() {
         .from('ride_plan_rows')
         .update({ status: 'followed', ride_id: pairedRideId, via_no: m.viaNo ?? false })
         .eq('id', m.pairedRowId)
+    } else if (!m.pairedRowId && pairedRideId) {
+      const parent = rows.find((planRow) => planRow.id === m.planRowId)
+      const { data: pairedRide, error: pairedRideError } = await supabase
+        .from('rides')
+        .select('id, city_id, flight_no, block_type, ride_date, start_at, end_at, vehicle_id, is_adhoc_vehicle, adhoc_vehicle_no, distance_km, origin_label, dest_label, ride_crew(seq, crew_id, crew:crew(id, name, employee_no, designation))')
+        .eq('id', pairedRideId)
+        .maybeSingle()
+      if (pairedRideError || !pairedRide || !parent) {
+        toast.error(pairedRideError?.message || 'Companion ride was created, but its plan row could not be prepared')
+      } else {
+        const pairBlock = pairedRide.block_type
+        const pairSeq = pairBlock === 'deadhead' ? parent.seq : parent.seq + 1
+        const { data: existingPair } = await supabase
+          .from('ride_plan_rows')
+          .select('id')
+          .eq('city_id', parent.city_id)
+          .eq('plan_date', parent.plan_date)
+          .eq('seq', pairSeq)
+          .eq('block_type', pairBlock)
+          .maybeSingle()
+        if (existingPair) {
+          await supabase.from('ride_plan_rows').update({
+            status: 'followed', ride_id: pairedRideId, via_no: m.viaNo ?? false,
+          }).eq('id', existingPair.id)
+        } else {
+          const shiftQuery = supabase
+            .from('ride_plan_rows')
+            .select('id, seq')
+            .eq('city_id', parent.city_id)
+            .eq('plan_date', parent.plan_date)
+          const { data: rowsToShift, error: shiftError } = pairBlock === 'deadhead'
+            ? await shiftQuery.gte('seq', parent.seq)
+            : await shiftQuery.gt('seq', parent.seq)
+          if (shiftError) {
+            toast.error(`Companion ride created, but plan order could not be shifted: ${shiftError.message}`)
+          } else {
+            const shifted = await Promise.all((rowsToShift ?? []).sort((a, b) => b.seq - a.seq).map((planRow) =>
+              supabase.from('ride_plan_rows').update({ seq: planRow.seq + 1 }).eq('id', planRow.id),
+            ))
+            const failedShift = shifted.find((item) => item.error)?.error
+            if (failedShift) {
+              toast.error(`Companion ride created, but plan order could not be shifted: ${failedShift.message}`)
+            } else {
+              const crewMatches = (pairedRide.ride_crew ?? []).map((link) => ({
+                crew_id: link.crew_id,
+                ...(link.crew?.name ? { name: link.crew.name } : {}),
+                ...(link.crew?.employee_no ? { employee_no: link.crew.employee_no } : {}),
+                ...(link.crew?.designation ? { designation: link.crew.designation } : {}),
+              }))
+              const vehicleNo = pairedRide.is_adhoc_vehicle
+                ? pairedRide.adhoc_vehicle_no
+                : vehicles.find((vehicle) => vehicle.id === pairedRide.vehicle_id)?.vehicle_no ?? parent.car
+              const asPkTime = (value) => value
+                ? new Date(value).toLocaleTimeString('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit', hour12: false })
+                : null
+              const { error: insertPairError } = await supabase.from('ride_plan_rows').insert({
+                import_id: parent.import_id,
+                city_id: parent.city_id,
+                plan_date: parent.plan_date,
+                trip_id: `${parent.trip_id || parent.flight_no || parent.id}${pairBlock === 'deadhead' ? '-D' : '-R'}`,
+                block_type: pairBlock,
+                car: vehicleNo || parent.car,
+                is_adhoc_car: Boolean(pairedRide.is_adhoc_vehicle),
+                flight_no: pairedRide.flight_no || parent.flight_no,
+                origin: pairedRide.origin_label,
+                destination: pairedRide.dest_label,
+                start_time: asPkTime(pairedRide.start_at),
+                end_time: asPkTime(pairedRide.end_at),
+                planned_km: pairedRide.distance_km,
+                crew_count: 0,
+                crew_raw: crewMatches.map((match) => match.name).filter(Boolean).join(', ') || null,
+                crew_matches: crewMatches,
+                matched_flight_id: parent.matched_flight_id,
+                matched_vehicle_id: parent.matched_vehicle_id,
+                status: 'followed',
+                via_no: m.viaNo ?? false,
+                skip_reason: m.skipReason ?? null,
+                ride_id: pairedRideId,
+                actual_crew_names: crewMatches.map((match) => match.name).filter(Boolean).join(', ') || null,
+                actual_vehicle_no: vehicleNo || null,
+                actual_km: pairedRide.distance_km,
+                seq: pairSeq,
+              })
+              if (insertPairError) toast.error(`Companion ride created, but plan row insert failed: ${insertPairError.message}`)
+            }
+          }
+        }
+      }
     }
     fetchRows(true)
   }
@@ -2147,7 +2235,7 @@ export default function RidePlan() {
                 type="button"
                 className="icon-btn"
                 title="Edit report"
-                onClick={() => setQuickReport({ row: r, pairedRow: null, editMode: true })}
+                onClick={() => setQuickReport({ row: r, pairedRow: findPairedRow(r, { ignoreStatus: true }), editMode: true })}
               >
                 <Pencil size={15} />
               </button>
@@ -2668,7 +2756,7 @@ export default function RidePlan() {
           editMode={quickReport.editMode ?? false}
           isNew={quickReport.isNew ?? false}
           followOnly={quickReport.followOnly ?? false}
-          defaultBufferEnabled={bufferKmEnabled}
+          bufferKmAllowed={bufferKmEnabled}
           onDone={() => { setQuickReport(null); fetchRows(true) }}
           onClose={() => setQuickReport(null)}
         />

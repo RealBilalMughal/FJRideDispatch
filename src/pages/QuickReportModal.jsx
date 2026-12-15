@@ -62,6 +62,7 @@ function initVehicleState({ row, vehicles, editMode }) {
 export default function QuickReportModal({
   row, pairedRow, crew, vehicles, cityId, city, rows,
   singleCrewId = null, editMode = false, isNew = false,
+  followOnly = false,
   defaultBufferEnabled = true,
   onDone, onClose,
 }) {
@@ -171,7 +172,7 @@ export default function QuickReportModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!reasons) {
+    if (!followOnly && !reasons) {
       toast.error('Select a reason')
       return
     }
@@ -179,6 +180,19 @@ export default function QuickReportModal({
 
     const crewNames = actualCrew.map((c) => c.name).join(', ') || null
     const vehicleNo = resolvedVehicleNo()
+    if (followOnly) {
+      const updates = [
+        supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: row.planned_km ?? null }).eq('id', row.id),
+        ...(pairedRow ? [supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: pairedRow.planned_km ?? null }).eq('id', pairedRow.id)] : []),
+      ]
+      const results = await Promise.all(updates)
+      const error = results.find((result) => result.error)?.error
+      setBusy(false)
+      if (error) { toast.error(error.message || 'Could not mark as followed'); return }
+      toast.success(pairedRow ? 'Followed (+ paired row)' : 'Followed')
+      onDone()
+      return
+    }
     const now = new Date().toISOString()
     const reporter = (profile?.full_name || '').trim() || profile?.email || ''
     const extraKm = bufferEnabled ? blockExtraKm(row.block_type, city) : 0
@@ -317,7 +331,9 @@ export default function QuickReportModal({
   }
 
   const blockLabel = row.block_type?.replace('_', ' ') || '—'
-  const modalTitle = isNew
+  const modalTitle = followOnly
+    ? `Follow · ${blockLabel} · ${row.flight_no || '—'}`
+    : isNew
     ? `Dispatch · ${blockLabel} · ${row.flight_no || '—'}`
     : editMode
     ? `Edit Report · ${blockLabel} · ${row.flight_no || '—'}`
@@ -326,7 +342,7 @@ export default function QuickReportModal({
   return (
     <Modal
       open
-      width="min(860px, 97vw)"
+      width={followOnly ? 'min(560px, 97vw)' : 'min(860px, 97vw)'}
       title={modalTitle}
       onClose={onClose}
       footer={
@@ -335,23 +351,23 @@ export default function QuickReportModal({
             Cancel
           </button>
           <button type="submit" form="qrm-form" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Saving…' : editMode ? 'Update Report' : 'Save Report'}
+            {busy ? 'Saving…' : followOnly ? 'Follow' : editMode ? 'Update Report' : 'Save Report'}
           </button>
         </>
       }
     >
-      <form id="qrm-form" onSubmit={handleSubmit} className="qrm-layout">
+      <form id="qrm-form" onSubmit={handleSubmit} className={`qrm-layout${followOnly ? ' qrm-follow-only' : ''}`}>
 
         {/* ── Left column: all fields ── */}
         <div className="qrm-fields">
 
           {/* subtitle: date · route · KM badge */}
-          <p className="qrm-subtitle">
+          <p className="qrm-subtitle" hidden={followOnly}>
             {row.plan_date} &nbsp;·&nbsp; {row.origin} → {row.destination}
           </p>
 
           {/* KM + buffer row */}
-          <div className="qrm-km-row">
+          <div className="qrm-km-row" hidden={followOnly}>
             {routeLoading
               ? <span className="secondary" style={{ fontSize: 11 }}>Calculating…</span>
               : routeData?.distanceKm != null
@@ -395,7 +411,7 @@ export default function QuickReportModal({
           </div>
 
           {/* ── Crew ── */}
-          <div className="field">
+          <div className="field" hidden={followOnly}>
             <label>Crew</label>
             {actualCrew.length > 0 && (
               <ol className="ride-crew-list">
@@ -461,7 +477,7 @@ export default function QuickReportModal({
 
           {/* ── Actual Vehicle ── */}
           <div className="field">
-            <label>Actual vehicle</label>
+            <label>{followOnly ? 'Vehicle' : 'Actual vehicle'}</label>
             <div className="qrm-radio-row">
               <label className="qrm-radio">
                 <input
@@ -524,7 +540,7 @@ export default function QuickReportModal({
           </div>
 
           {/* ── Reason ── */}
-          <div className="field">
+          <div className="field" hidden={followOnly}>
             <label>
               Reason <span style={{ color: 'var(--danger)' }}>*</span>
             </label>
@@ -537,7 +553,7 @@ export default function QuickReportModal({
           </div>
 
           {/* ── Remarks ── */}
-          <div className="field">
+          <div className="field" hidden={followOnly}>
             <label>Remarks <span className="field-hint">(optional)</span></label>
             <textarea
               className="textarea"
@@ -550,7 +566,7 @@ export default function QuickReportModal({
         </div>
 
         {/* ── Right column: route map ── */}
-        <div className="qrm-map">
+        <div className="qrm-map" hidden={followOnly}>
           <RouteMap
             points={routePts}
             line={routeData?.line ?? null}

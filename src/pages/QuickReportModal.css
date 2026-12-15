@@ -15,6 +15,22 @@
   border-right: 1px solid var(--border);
 }
 
+.qrm-follow-only {
+  display: block;
+  min-height: 0;
+}
+.qrm-follow-only .qrm-fields {
+  padding: 20px 0;
+  border-right: 0;
+  overflow: visible;
+}
+.qrm-follow-only [hidden] {
+  display: none !important;
+}
+.qrm-follow-only .ss-list {
+  max-height: min(360px, 55dvh);
+}
+
 .qrm-map {
   padding-left: 20px;
   min-height: 0;

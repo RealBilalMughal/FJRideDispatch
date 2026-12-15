@@ -1061,22 +1061,10 @@ export default function RidePlan() {
     }
   }
 
-  // Off-mode simple follow: mark main row + paired row as followed directly.
-  const doQuickFollow = async (r) => {
+  // Off-mode Follow confirms the actual vehicle before marking the pair followed.
+  const doQuickFollow = (r) => {
     const paired = findPairedRow(r)
-    const updates = [
-      supabase.from('ride_plan_rows')
-        .update({ status: 'followed', via_no: false, actual_km: r.planned_km ?? null })
-        .eq('id', r.id),
-      ...(paired ? [supabase.from('ride_plan_rows')
-        .update({ status: 'followed', via_no: false, actual_km: paired.planned_km ?? null })
-        .eq('id', paired.id)] : []),
-    ]
-    const results = await Promise.all(updates)
-    const err = results.find((res) => res.error)?.error
-    if (err) { toast.error('Could not mark as followed'); return }
-    toast.success(paired ? 'Followed (+ paired row)' : 'Followed')
-    fetchRows(true)
+    setQuickReport({ row: r, pairedRow: paired, followOnly: true })
   }
 
   // Off-mode UserPlus: if same-flight pending plan rows exist, show merge picker first.
@@ -1397,11 +1385,14 @@ export default function RidePlan() {
       setSkipFor(null)
       return fetchRows(true)
     }
+    const pairedPlanRow = findPairedRow(skipFor, { ignoreStatus: true })
+    const rowsToCancel = [skipFor, ...(pairedPlanRow ? [pairedPlanRow] : [])]
     const { error } = await supabase
       .from('ride_plan_rows')
       .update({ status: 'skipped', skip_reason: reason.trim() || null })
-      .eq('id', skipFor.id)
+      .in('id', rowsToCancel.map((row) => row.id))
     if (error) return toast.error(error.message)
+    toast.success(pairedPlanRow ? 'Ride and paired leg cancelled' : 'Ride cancelled')
     setSkipFor(null)
     fetchRows(true)
   }
@@ -2676,6 +2667,7 @@ export default function RidePlan() {
           singleCrewId={quickReport.singleCrewId ?? null}
           editMode={quickReport.editMode ?? false}
           isNew={quickReport.isNew ?? false}
+          followOnly={quickReport.followOnly ?? false}
           defaultBufferEnabled={bufferKmEnabled}
           onDone={() => { setQuickReport(null); fetchRows(true) }}
           onClose={() => setQuickReport(null)}

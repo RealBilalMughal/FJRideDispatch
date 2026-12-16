@@ -816,6 +816,27 @@ export default function RidePlan() {
   }
 
   // Off-mode export — duty-sheet columns + reporting fields
+  const actualCrewMapUrl = (row, actualCrewNames) => {
+    const savedRideRoute = gmapsRoute(row.ride?.waypoints)
+    if (savedRideRoute) return savedRideRoute
+
+    const names = (actualCrewNames || '').split(',').map((name) => name.trim()).filter(Boolean)
+    if (!names.length) return ''
+    const crewList = names.map((name) => {
+      const cleanName = name.replace(/^\(\d+\)\s*/, '')
+      return crew.find((member) => member.name === name || member.name === cleanName)
+    })
+    if (crewList.some((member) => !member)) return ''
+
+    const city = allowedCities.find((item) => item.id === row.city_id)
+    if (!city?.airport_lat || !city?.airport_lng) return ''
+    const airport = { name: city.airport_name, lat: city.airport_lat, lng: city.airport_lng }
+    const deadheadMode = row.block_type === 'deadhead'
+      ? (crewList.length >= 2 ? 'crew' : 'airport')
+      : null
+    return gmapsRoute(buildRoutePoints(row.block_type, deadheadMode, crewList, airport)) || ''
+  }
+
   const doExportReport = () => {
     const seqMap = new Map(rows.map((r) => [r.seq, r]))
     const cityObj = allowedCities.find((c) => c.id === cityId) || null
@@ -845,6 +866,7 @@ export default function RidePlan() {
           crew_count: r.crew_count != null ? r.crew_count : '',
           crew: r.crew_raw || '',
           actual_crew: r.actual_crew_names || '',
+          actual_crew_map_link: actualCrewMapUrl(r, r.actual_crew_names),
           actual_crew_count: (() => {
             if (r.block_type === 'deadhead' || r.block_type === 'return_leg') return 0
             if (!r.actual_crew_names) return ''
@@ -890,6 +912,7 @@ export default function RidePlan() {
       { key: 'crew_count', label: 'Crew Count' },
       { key: 'crew', label: 'Crew' },
       { key: 'actual_crew', label: 'Actual Crew' },
+      { key: 'actual_crew_map_link', label: 'Actual Crew Map Link' },
       { key: 'actual_crew_count', label: 'A Crew C' },
       { key: 'deadhead_from', label: 'Deadhead From' },
       { key: 'return_after_flight', label: 'Return After Flight' },
@@ -916,7 +939,7 @@ export default function RidePlan() {
       while (true) {
         let q = supabase
           .from('ride_plan_rows')
-          .select('*, ride:rides(id, ref_no, return_of_ride_id, deadhead_mode, block_type, distance_km, status, count_km, vehicle_id, is_adhoc_vehicle, adhoc_vehicle_no)')
+          .select('*, ride:rides(id, ref_no, return_of_ride_id, deadhead_mode, block_type, distance_km, status, count_km, vehicle_id, is_adhoc_vehicle, adhoc_vehicle_no, waypoints)')
           .gte('plan_date', from)
           .lte('plan_date', to)
           .order('plan_date')
@@ -1000,6 +1023,7 @@ export default function RidePlan() {
           crew_count: r.crew_count != null ? r.crew_count : '',
           crew: r.crew_raw || '',
           actual_crew: actualCrewNames,
+          actual_crew_map_link: actualCrewMapUrl(r, actualCrewNames),
           actual_crew_count: (() => {
             if (r.block_type === 'deadhead' || r.block_type === 'return_leg') return 0
             if (!actualCrewNames) return ''
@@ -1040,6 +1064,7 @@ export default function RidePlan() {
         { key: 'crew_count', label: 'Crew Count' },
         { key: 'crew', label: 'Crew' },
         { key: 'actual_crew', label: 'Actual Crew' },
+        { key: 'actual_crew_map_link', label: 'Actual Crew Map Link' },
         { key: 'actual_crew_count', label: 'A Crew C' },
         { key: 'deadhead_from', label: 'Deadhead From' },
         { key: 'return_after_flight', label: 'Return After Flight' },

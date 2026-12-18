@@ -163,10 +163,10 @@ export function matchFlight(flightNo, flights, cityId) {
 
 // records: from parseCsvObjects (headers already lower-cased/trimmed).
 // Returns { ok: parsedRow[], skipped: {line, reason}[] } - `ok` rows carry a
-// `line` (the CSV row number) used two ways: the import preview's unmatched-
-// crew list, and - renamed to `seq` at insert time - the exact row order the
-// Ride Plan page displays, since Trip ID alone doesn't reproduce the sheet's
-// own sequence (see ride_plan_rows.seq).
+// `line` (the CSV row number) for import preview warnings and unmatched-crew
+// details. Upload assigns a separate contiguous per-date/city `seq` so
+// skipped CSV records cannot break adjacent Deadhead/Pickup or Dropoff/Return
+// Leg pairs.
 export function buildPlanRows(records, { allowedCities, flights, crew, vehicles }) {
   const ok = []
   const skipped = []

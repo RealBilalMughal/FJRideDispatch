@@ -301,18 +301,19 @@ export default function QuickReportModal({
     setBusy(true)
 
     const crewNames = actualCrew.map((c) => c.name).join(', ') || null
+    const reporter = (profile?.full_name || '').trim() || profile?.email || ''
     if (followOnly) {
       let insertedPair
       try {
-        insertedPair = await createMissingPairedRow({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo })
+        insertedPair = await createMissingPairedRow({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, report_remarks: remarks.trim() || null, reported_by_name: reporter || null, reported_at: new Date().toISOString() })
       } catch (error) {
         setBusy(false)
         toast.error(`Could not create paired leg: ${error.message}`)
         return
       }
       const updates = [
-        supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: row.planned_km ?? null }).eq('id', row.id),
-        ...(pairedRow && alsoCreatePaired ? [supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: pairedRow.planned_km ?? null }).eq('id', pairedRow.id)] : []),
+        supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: row.planned_km ?? null, report_remarks: remarks.trim() || null, reported_by_name: reporter || null, reported_at: new Date().toISOString() }).eq('id', row.id),
+        ...(pairedRow && alsoCreatePaired ? [supabase.from('ride_plan_rows').update({ status: 'followed', via_no: false, actual_vehicle_no: vehicleNo, actual_km: pairedRow.planned_km ?? null, report_remarks: remarks.trim() || null, reported_by_name: reporter || null, reported_at: new Date().toISOString() }).eq('id', pairedRow.id)] : []),
       ]
       const results = await Promise.all(updates)
       const error = results.find((result) => result.error)?.error
@@ -320,6 +321,8 @@ export default function QuickReportModal({
         const { error: pairedUpdateError } = await supabase.from('ride_plan_rows').update({
           status: 'followed', via_no: false, actual_vehicle_no: vehicleNo,
           actual_crew_names: insertedPair.crewName, actual_km: insertedPair.actualKm,
+          report_remarks: remarks.trim() || null,
+          reported_by_name: reporter || null, reported_at: new Date().toISOString(),
         }).eq('id', insertedPair.id)
         if (pairedUpdateError) { setBusy(false); toast.error(`Main row followed, but paired leg failed: ${pairedUpdateError.message}`); return }
       }
@@ -330,7 +333,6 @@ export default function QuickReportModal({
       return
     }
     const now = new Date().toISOString()
-    const reporter = (profile?.full_name || '').trim() || profile?.email || ''
     const extraKm = bufferEnabled ? blockExtraKm(row.block_type, city) : 0
     const kmVal = routeData?.distanceKm != null
       ? parseFloat((routeData.distanceKm + extraKm).toFixed(2))
@@ -721,7 +723,7 @@ export default function QuickReportModal({
           </div>
 
           {/* ── Remarks ── */}
-          <div className="field" hidden={followOnly}>
+          <div className="field">
             <label>
               Remarks {requiresNoDetails
                 ? <span style={{ color: 'var(--danger)' }}>*</span>

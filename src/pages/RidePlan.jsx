@@ -837,6 +837,22 @@ export default function RidePlan() {
     return gmapsRoute(buildRoutePoints(row.block_type, deadheadMode, crewList, airport)) || ''
   }
 
+  // Export the planned route built from the roster matched to this plan row.
+  // Keep deadhead routing consistent with the Ride Plan map/KM calculation.
+  const plannedCrewMapUrl = (row) => {
+    const crewList = (row.crew_matches || [])
+      .map((match) => crew.find((member) => member.id === match.crew_id))
+      .filter(Boolean)
+    if (!crewList.length) return ''
+    const city = allowedCities.find((item) => item.id === row.city_id)
+    if (!city?.airport_lat || !city?.airport_lng) return ''
+    const airport = { name: city.airport_name, lat: city.airport_lat, lng: city.airport_lng }
+    const deadheadMode = row.block_type === 'deadhead'
+      ? (crewList.length >= 2 ? 'crew' : 'airport')
+      : null
+    return gmapsRoute(buildRoutePoints(row.block_type, deadheadMode, crewList, airport)) || ''
+  }
+
   const doExportReport = () => {
     const seqMap = new Map(rows.map((r) => [r.seq, r]))
     const cityObj = allowedCities.find((c) => c.id === cityId) || null
@@ -889,7 +905,7 @@ export default function RidePlan() {
           reported: r.reported_by_name || '',
           remarks: r.report_remarks || '',
           sim_vs_actual_km: r.fj_km != null ? Number(r.fj_km).toFixed(2) : '',
-          map_link: r.fj_map_link || '',
+          map_link: plannedCrewMapUrl(r),
         }
       })
 
@@ -1041,7 +1057,7 @@ export default function RidePlan() {
           reported: r.reported_by_name || '',
           remarks: r.report_remarks || '',
           sim_vs_actual_km: r.fj_km != null ? Number(r.fj_km).toFixed(2) : '',
-          map_link: r.fj_map_link || '',
+          map_link: plannedCrewMapUrl(r),
         }
       })
 
@@ -1365,9 +1381,10 @@ export default function RidePlan() {
     if (!m?.planRowId) { fetchRows(true); return }
     const rideId = result?.rideId ?? null
     const pairedRideId = result?.deadheadRideId ?? result?.returnLegRideId ?? null
+    const actorName = (profile?.full_name || '').trim() || profile?.email || null
     const upd = await supabase
       .from('ride_plan_rows')
-      .update({ status: 'followed', ride_id: rideId, via_no: m.viaNo ?? false, skip_reason: m.skipReason ?? null })
+      .update({ status: 'followed', ride_id: rideId, via_no: m.viaNo ?? false, skip_reason: m.skipReason ?? null, reported_by_name: actorName, reported_at: new Date().toISOString() })
       .eq('id', m.planRowId)
       .select('id')
     if (upd.error || !upd.data?.length) {
@@ -1376,7 +1393,7 @@ export default function RidePlan() {
     if (m.pairedRowId && pairedRideId) {
       await supabase
         .from('ride_plan_rows')
-        .update({ status: 'followed', ride_id: pairedRideId, via_no: m.viaNo ?? false })
+        .update({ status: 'followed', ride_id: pairedRideId, via_no: m.viaNo ?? false, reported_by_name: actorName, reported_at: new Date().toISOString() })
         .eq('id', m.pairedRowId)
     } else if (!m.pairedRowId && pairedRideId) {
       const parent = rows.find((planRow) => planRow.id === m.planRowId)
@@ -1502,7 +1519,7 @@ export default function RidePlan() {
     const rowsToCancel = [skipFor, ...(pairedPlanRow ? [pairedPlanRow] : [])]
     const { error } = await supabase
       .from('ride_plan_rows')
-      .update({ status: 'skipped', skip_reason: reason.trim() || null })
+      .update({ status: 'skipped', skip_reason: reason.trim() || null, reported_by_name: (profile?.full_name || '').trim() || profile?.email || null, reported_at: new Date().toISOString() })
       .in('id', rowsToCancel.map((row) => row.id))
     if (error) return toast.error(error.message)
     toast.success(pairedPlanRow ? 'Ride and paired leg cancelled' : 'Ride cancelled')
@@ -1519,6 +1536,11 @@ export default function RidePlan() {
       cancelled_by: profile?.id ?? null,
       count_km: false,
     }
+
+    const actorName = (profile?.full_name || '').trim() || profile?.email || null
+    await supabase.from('ride_plan_rows')
+      .update({ reported_by_name: actorName, reported_at: new Date().toISOString() })
+      .eq('id', cancelFor.id)
 
     // Cancel the main ride
     const { error: rideErr } = await supabase
@@ -1543,7 +1565,7 @@ export default function RidePlan() {
     if (pairedPlanRow && pairedPlanRow.status === 'pending') {
       await supabase
         .from('ride_plan_rows')
-        .update({ status: 'skipped', skip_reason: 'Paired ride cancelled' })
+        .update({ status: 'skipped', skip_reason: 'Paired ride cancelled', reported_by_name: actorName, reported_at: new Date().toISOString() })
         .eq('id', pairedPlanRow.id)
     }
 
@@ -1828,8 +1850,7 @@ export default function RidePlan() {
     const units = []
     const pairFor = (row, blockType, seq) => rows.find((candidate) => candidate.block_type === blockType
       && candidate.seq === seq
-      && candidate.city_id === row.city_id
-      && (blockType !== 'deadhead' || !row.car || candidate.car === row.car))
+      && candidate.city_id === row.city_id)
     const sameCityAdjacent = (candidate, row, blockType, seq) => candidate.block_type === blockType
       && candidate.seq === seq
       && candidate.city_id === row.city_id
@@ -1845,8 +1866,7 @@ export default function RidePlan() {
         const returnLeg = pairFor(row, 'return_leg', row.seq + 1)
         if (returnLeg) orderedSet = [row, returnLeg]
       } else if (row.block_type === 'deadhead') {
-        const pickup = rows.find((candidate) => sameCityAdjacent(candidate, row, 'pickup', row.seq + 1)
-          && (!candidate.car || candidate.car === row.car))
+        const pickup = rows.find((candidate) => sameCityAdjacent(candidate, row, 'pickup', row.seq + 1))
         if (pickup) { orderedSet = [row, pickup]; primaryRow = pickup }
       } else if (row.block_type === 'return_leg') {
         const dropoff = rows.find((candidate) => sameCityAdjacent(candidate, row, 'dropoff', row.seq - 1))
@@ -1888,7 +1908,7 @@ export default function RidePlan() {
     if (!selected.length) return
     const { error } = await supabase
       .from('ride_plan_rows')
-      .update({ status: 'skipped', skip_reason: reason })
+      .update({ status: 'skipped', skip_reason: reason, reported_by_name: (profile?.full_name || '').trim() || profile?.email || null, reported_at: new Date().toISOString() })
       .in('id', selected.map((r) => r.id))
     if (error) { toast.error(error.message); return }
     toast.success(`${selected.length} row${selected.length > 1 ? 's' : ''} cancelled`)
@@ -2082,16 +2102,7 @@ export default function RidePlan() {
     } },
     { key: 'fj_km', header: 'Sim vs Actual', align: 'right', render: (r) => {
       if (r.isExtra) return null
-      const rowCity = allowedCities.find((c) => c.id === r.city_id)
-      const airport = rowCity?.airport_lat
-        ? { name: rowCity.airport_name, lat: rowCity.airport_lat, lng: rowCity.airport_lng }
-        : null
-      const crewList = (r.crew_matches || []).map((m) => crew.find((c) => c.id === m.crew_id)).filter(Boolean)
-      // Deadhead mode: 1 crew = airport→crew, 2 crew = crew→crew (same rule as ride form)
-      const dhMode = r.block_type === 'deadhead' ? (crewList.length >= 2 ? 'crew' : 'airport') : null
-      const mapUrl = airport && crewList.length
-        ? gmapsRoute(buildRoutePoints(r.block_type, dhMode, crewList, airport))
-        : null
+      const mapUrl = plannedCrewMapUrl(r)
       const isEditing = r.id in fjKmEdits
       const editVal = fjKmEdits[r.id] ?? ''
       const savedKm = r.fj_km != null ? Number(r.fj_km).toFixed(2) : null
@@ -3354,9 +3365,16 @@ function ImportModal({ allowedCities, flights, crew, vehicles, cityId, createdBy
       setBusy(false)
       return setErr(impErr.message)
     }
+    const nextSeqByPlan = new Map()
+    const rowsToInsert = parsed.ok.map(({ line: _line, ...r }) => {
+      const key = `${r.plan_date}:${r.city_id}`
+      const seq = (nextSeqByPlan.get(key) || 0) + 1
+      nextSeqByPlan.set(key, seq)
+      return { ...r, seq, import_id: imp.id }
+    })
     const { error } = await supabase
       .from('ride_plan_rows')
-      .insert(parsed.ok.map(({ line, ...r }) => ({ ...r, seq: line, import_id: imp.id })))
+      .insert(rowsToInsert)
     setBusy(false)
     if (error) return setErr(error.message)
     toast.success(`${parsed.ok.length} plan rows imported`)

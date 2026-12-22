@@ -455,7 +455,20 @@ export default function Rides() {
   }
 
   const filtered = useMemo(() => {
-    return list.filter((r) => matchRide(r, 'ride_date'))
+    const matching = list.filter((r) => matchRide(r, 'ride_date'))
+    const dropoffIds = new Set(matching.filter((r) => r.block_type === 'dropoff').map((r) => r.id))
+    const returnLegs = new Map()
+    for (const r of matching) {
+      if (r.block_type === 'return_leg' && dropoffIds.has(r.return_of_ride_id)) {
+        const legs = returnLegs.get(r.return_of_ride_id) || []
+        legs.push(r)
+        returnLegs.set(r.return_of_ride_id, legs)
+      }
+    }
+    return matching.flatMap((r) => {
+      if (r.block_type === 'return_leg' && returnLegs.has(r.return_of_ride_id)) return []
+      return [r, ...(returnLegs.get(r.id) || [])]
+    })
   }, [list, search, blockFilter, dateFrom, dateTo, flightFilter, vehicleFilter, shiftFilter, driverFilter])
 
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize)

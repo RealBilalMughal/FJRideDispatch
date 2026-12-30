@@ -595,7 +595,7 @@ export default function Rides() {
 
 
   const exportCsv = () => {
-    const data = filtered.map((r) => ({
+    const data = [...filtered].sort((a, b) => (a.ride_date || '').localeCompare(b.ride_date || '')).map((r) => ({
       ref_no: r.display_ref,
       ride_date: r.ride_date,
       duty_sheet: r.duty_sheet_display,
